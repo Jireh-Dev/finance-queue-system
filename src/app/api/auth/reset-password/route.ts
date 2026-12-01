@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import { hashPassword } from '@/lib/auth';
+import { hashToken } from '@/lib/security';
 import { createAuditLog } from '@/lib/audit';
 import { strongPasswordSchema } from '@/lib/validations';
 
@@ -13,9 +14,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
     }
 
-    // Support both `newPassword` and `password` for client convenience
-    const token = body.token?.trim();
-    const newPassword = (body.newPassword || body.password)?.trim();
+    const token = typeof body.token === 'string' ? body.token.trim() : '';
+    const newPassword = body.newPassword ?? body.password;
 
     if (!token) {
       return NextResponse.json({ error: 'Reset token is required.' }, { status: 400 });
@@ -29,10 +29,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Look up the user by resetPasswordToken where resetPasswordExpiry > new Date()
+    const hashedToken = hashToken(token);
+
     const user = await prisma.user.findFirst({
       where: {
-        resetPasswordToken: token,
+        resetPasswordToken: hashedToken,
         resetPasswordExpiry: {
           gt: new Date(),
         },
@@ -46,20 +47,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Hash the new password using bcryptjs (via project's hashPassword utility)
-    const newPasswordHash = await hashPassword(newPassword);
+    const newPasswordHash = await hashPassword(passwordValidation.data);
 
-    // Update passwordHash, and reset resetPasswordToken: null, resetPasswordExpiry: null
     await prisma.user.update({
       where: { id: user.id },
       data: {
         passwordHash: newPasswordHash,
         resetPasswordToken: null,
         resetPasswordExpiry: null,
+        tokenVersion: { increment: 1 },
       },
     });
 
-    // Record audit log
     await createAuditLog({
       userId: user.id,
       action: 'PASSWORD_RESET_SUCCESS',
@@ -67,7 +66,6 @@ export async function POST(req: NextRequest) {
       ipAddress: ip,
     });
 
-    // Return a 200 success response
     return NextResponse.json(
       {
         success: true,

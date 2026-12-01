@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   try {
     const session = await getSession();
-    if (!session || (session.role !== 'ADMIN' && session.role !== 'STAFF')) {
+    if (!session || session.role !== 'ADMIN') {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
 
@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     const where: any = {};
 
     if (filter === 'failed_qr') {
-      where.action = 'QR_INVALID';
+      where.action = { in: ['QR_INVALID', 'TOKEN_VALIDATION_FAILED', 'KIOSK_SCAN_FAILED'] };
     } else if (action && action !== 'ALL') {
       where.action = action;
     }

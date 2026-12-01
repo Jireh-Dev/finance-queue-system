@@ -7,6 +7,10 @@ import { getDisplayReferenceNumber } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
+export async function GET(req: NextRequest) {
+  return POST(req);
+}
+
 export async function POST(req: NextRequest) {
   try {
     const cronSecret = process.env.CRON_SECRET;

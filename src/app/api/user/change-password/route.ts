@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
-import { getSession, verifyPassword, hashPassword } from '@/lib/auth';
+import { getSession, verifyPassword, hashPassword, signUserToken, SESSION_COOKIE_OPTIONS } from '@/lib/auth';
 import { createAuditLog } from '@/lib/audit';
 import { strongPasswordSchema } from '@/lib/validations';
 import { z } from 'zod';
@@ -61,10 +61,20 @@ export async function POST(req: NextRequest) {
     // Hash the new password with bcryptjs
     const newPasswordHash = await hashPassword(newPassword);
 
-    await prisma.user.update({
+    const updatedUser = await prisma.user.update({
       where: { id: session.id },
       data: {
         passwordHash: newPasswordHash,
+        tokenVersion: { increment: 1 },
+      },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        firstName: true,
+        lastName: true,
+        studentId: true,
+        tokenVersion: true,
       },
     });
 
@@ -75,10 +85,17 @@ export async function POST(req: NextRequest) {
       ipAddress: req.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1',
     });
 
-    return NextResponse.json({
+    const newToken = signUserToken(updatedUser);
+    const response = NextResponse.json({
       success: true,
       message: 'Password changed successfully',
     });
+    response.cookies.set(
+      SESSION_COOKIE_OPTIONS.name,
+      newToken,
+      SESSION_COOKIE_OPTIONS.options
+    );
+    return response;
   } catch (error) {
     console.error('Change password error:', error);
     return NextResponse.json(

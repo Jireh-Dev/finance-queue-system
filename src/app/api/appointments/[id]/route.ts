@@ -166,33 +166,32 @@ export async function PATCH(
       }
 
       const slotInfo = availability.slots.find((s) => s.slot === timeSlot);
-      if (slotInfo?.isClosed) {
+      if (!slotInfo) {
+        return NextResponse.json(
+          { error: `Invalid or inactive time slot "${timeSlot}". Please select an active slot.` },
+          { status: 400 }
+        );
+      }
+      if (slotInfo.isClosed) {
         return NextResponse.json(
           { error: `The time slot "${timeSlot}" is closed/unavailable.` },
           { status: 400 }
         );
       }
 
-      const effectiveCapacity = slotInfo?.maxCapacity ?? MAX_SLOT_CAPACITY;
-      const { startOfDay: targetStart, endOfDay: targetEnd } = getPHTDayRange(newApptDate);
-      const existingCount = await prisma.appointment.count({
-        where: {
-          id: { not: appointment.id },
-          appointmentDate: { gte: targetStart, lt: targetEnd },
-          timeSlot,
-          status: { notIn: ['CANCELLED', 'EXPIRED'] },
-        },
-      });
-      if (existingCount >= effectiveCapacity) {
+      const slotWindow = getPHTSlotWindow(newApptDate, timeSlot);
+      if (slotWindow && new Date() >= slotWindow.endTime) {
         return NextResponse.json(
-          { error: `The time slot "${timeSlot}" is full (${effectiveCapacity}/${effectiveCapacity}).` },
-          { status: 409 }
+          { error: `The time slot "${timeSlot}" has already passed for this date.` },
+          { status: 400 }
         );
       }
 
+      const effectiveCapacity = slotInfo.maxCapacity ?? MAX_SLOT_CAPACITY;
+      const { startOfDay: targetStart, endOfDay: targetEnd } = getPHTDayRange(newApptDate);
+
       // Invalidate old QR code and generate brand-new CSPRNG token
       const newQrToken = generateCSPRNGToken();
-      const slotWindow = getPHTSlotWindow(newApptDate, timeSlot);
       const newExpiresAt =
         slotWindow?.endTime ||
         new Date(newApptDate.getFullYear(), newApptDate.getMonth(), newApptDate.getDate(), 23, 59, 59, 999);
@@ -207,6 +206,41 @@ export async function PATCH(
       dataToUpdate.reminderSent = false;
       if (remarks) dataToUpdate.remarks = remarks;
 
+      // Atomic capacity check + update for reschedule
+      const updated = await prisma.$transaction(
+        async (tx) => {
+          const existingCount = await tx.appointment.count({
+            where: {
+              id: { not: appointment.id },
+              appointmentDate: { gte: targetStart, lt: targetEnd },
+              timeSlot,
+              status: { notIn: ['CANCELLED', 'EXPIRED'] },
+            },
+          });
+          if (existingCount >= effectiveCapacity) {
+            throw new Error(`SLOT_FULL:${effectiveCapacity}`);
+          }
+          return await tx.appointment.update({
+            where: { id: params.id },
+            data: dataToUpdate,
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  email: true,
+                  firstName: true,
+                  lastName: true,
+                  phone: true,
+                  studentId: true,
+                  role: true,
+                },
+              },
+            },
+          });
+        },
+        { isolationLevel: 'Serializable' }
+      );
+
       await createAuditLog({
         userId: session.id,
         action: 'QR_REGENERATED',
@@ -219,8 +253,53 @@ export async function PATCH(
         },
         ipAddress,
       });
+
+      broadcastQueueUpdate({
+        action: 'RESCHEDULE',
+        appointmentId: updated.id,
+        queueNumber: updated.queueNumber,
+      });
+
+      sendQueueNotification({
+        to: updated.user.email,
+        recipientName: `${updated.user.firstName} ${updated.user.lastName}`,
+        userId: updated.userId,
+        appointmentId: updated.id,
+        type: 'SCHEDULE_UPDATED',
+        details: {
+          referenceNumber: getDisplayReferenceNumber(updated),
+          purpose: updated.purpose,
+          appointmentDate: new Date(updated.appointmentDate).toLocaleDateString('en-US', {
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          }),
+          timeSlot: updated.timeSlot,
+          remarks: updated.remarks,
+        },
+      }).catch((e) => console.warn('Could not dispatch reschedule notification:', e));
+
+      return NextResponse.json({ success: true, appointment: updated });
     } else if (isStaffOrAdmin) {
-      if (status) dataToUpdate.status = status;
+      if (status) {
+        if (['CANCELLED', 'EXPIRED'].includes(appointment.status) && ['COMPLETED', 'SERVING', 'CHECKED_IN'].includes(status)) {
+          return NextResponse.json(
+            { error: `Cannot transition an appointment from '${appointment.status}' to '${status}'.` },
+            { status: 400 }
+          );
+        }
+        if (status === 'CHECKED_IN' && !appointment.queueNumber) {
+          return NextResponse.json(
+            {
+              error:
+                'Cannot set status to CHECKED_IN without a sequential queue number. Use QR validation or Manual Check-In instead.',
+            },
+            { status: 400 }
+          );
+        }
+        dataToUpdate.status = status;
+      }
       if (counterName !== undefined) dataToUpdate.counterName = counterName;
       if (remarks !== undefined) dataToUpdate.remarks = remarks;
       if (paymentStatus !== undefined) dataToUpdate.paymentStatus = paymentStatus;
@@ -310,7 +389,14 @@ export async function PATCH(
     }
 
     return NextResponse.json({ success: true, appointment: updated });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.message?.startsWith('SLOT_FULL:')) {
+      const cap = error.message.split(':')[1];
+      return NextResponse.json(
+        { error: `The time slot is full (${cap}/${cap}).` },
+        { status: 409 }
+      );
+    }
     console.error('Update appointment error:', error);
     return NextResponse.json({ error: 'Failed to update appointment' }, { status: 500 });
   }

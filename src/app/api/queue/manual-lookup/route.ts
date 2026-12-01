@@ -4,13 +4,14 @@ import { getSession } from '@/lib/auth';
 import { createAuditLog } from '@/lib/audit';
 import { broadcastQueueUpdate } from '@/lib/events';
 import { getPHTDayRange } from '@/lib/date-utils';
+import { SAFE_USER_SELECT } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
     const session = await getSession();
-    if (!session || (session.role !== 'STAFF' && session.role !== 'ADMIN')) {
+    if (!session || (session.role !== 'STAFF' && session.role !== 'CASHIER' && session.role !== 'ADMIN')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
 
@@ -31,24 +32,17 @@ export async function GET(req: NextRequest) {
           lt: endOfDay,
         },
         OR: [
-          { user: { studentId: { contains: query } } },
-          { user: { firstName: { contains: query } } },
-          { user: { lastName: { contains: query } } },
-          { user: { email: { contains: query } } },
+          { referenceNumber: { contains: query, mode: 'insensitive' } },
+          { user: { studentId: { contains: query, mode: 'insensitive' } } },
+          { user: { firstName: { contains: query, mode: 'insensitive' } } },
+          { user: { lastName: { contains: query, mode: 'insensitive' } } },
+          { user: { email: { contains: query, mode: 'insensitive' } } },
           { qrToken: { startsWith: query } },
         ],
       },
       include: {
         user: {
-          select: {
-            id: true,
-            email: true,
-            firstName: true,
-            lastName: true,
-            studentId: true,
-            phone: true,
-            role: true,
-          },
+          select: SAFE_USER_SELECT,
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -65,7 +59,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const session = await getSession();
-    if (!session || (session.role !== 'STAFF' && session.role !== 'ADMIN')) {
+    if (!session || (session.role !== 'STAFF' && session.role !== 'CASHIER' && session.role !== 'ADMIN')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
 
@@ -79,7 +73,7 @@ export async function POST(req: NextRequest) {
 
     const appointment = await prisma.appointment.findUnique({
       where: { id: appointmentId },
-      include: { user: true },
+      include: { user: { select: SAFE_USER_SELECT } },
     });
 
     if (!appointment) {
@@ -93,9 +87,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const now = new Date();
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
+    const { startOfDay, endOfDay } = getPHTDayRange();
 
     const { updated, nextQueueNumber } = await prisma.$transaction(
       async (tx) => {
@@ -123,7 +115,7 @@ export async function POST(req: NextRequest) {
               ? `${appointment.remarks ? appointment.remarks + ' | ' : ''}Manual check-in override: ${reason}`
               : appointment.remarks,
           },
-          include: { user: true },
+          include: { user: { select: SAFE_USER_SELECT } },
         });
 
         return { updated: updatedAppt, nextQueueNumber: nextNum };

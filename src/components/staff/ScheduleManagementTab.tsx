@@ -2,9 +2,10 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Calendar, Clock, Plus, Lock, Unlock, Save, RefreshCw } from 'lucide-react';
+import { getTodayPHTDateString } from '@/lib/date-utils';
 
 export default function ScheduleManagementTab() {
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState(() => getTodayPHTDateString());
   const [timeSlots, setTimeSlots] = useState<any[]>([]);
   const [availability, setAvailability] = useState<any>(null);
   const [loading, setLoading] = useState(true);

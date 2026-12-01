@@ -24,6 +24,7 @@ import {
 import StatusBadge from '@/components/StatusBadge';
 import QRModal from '@/components/QRModal';
 import { TIME_SLOTS, getDisplayReferenceNumber } from '@/lib/constants';
+import { getTodayPHTDateString } from '@/lib/date-utils';
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -521,7 +522,7 @@ export default function DashboardPage() {
                       <>
                         <button
                           onClick={() => {
-                            setRescheduleDate(new Date().toISOString().split('T')[0]);
+                            setRescheduleDate(getTodayPHTDateString());
                             setActionError(null);
                             setActionModal({ type: 'RESCHEDULE', appointment: appt });
                           }}
@@ -665,7 +666,7 @@ export default function DashboardPage() {
                     <input
                       type="date"
                       required
-                      min={new Date().toISOString().split('T')[0]}
+                      min={getTodayPHTDateString()}
                       value={rescheduleDate}
                       onChange={(e) => setRescheduleDate(e.target.value)}
                       className="min-h-[44px] w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-ua-blue"

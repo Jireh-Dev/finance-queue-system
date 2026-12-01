@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { cookies } from 'next/headers';
+import prisma from './db';
 import { UserRole, UserSession } from './types';
 
 const rawJwtSecret = process.env.JWT_SECRET;
@@ -26,6 +27,7 @@ export function signUserToken(user: {
   firstName: string;
   lastName: string;
   studentId?: string | null;
+  tokenVersion?: number;
 }): string {
   return jwt.sign(
     {
@@ -35,6 +37,7 @@ export function signUserToken(user: {
       firstName: user.firstName,
       lastName: user.lastName,
       studentId: user.studentId || null,
+      tokenVersion: user.tokenVersion ?? 0,
     },
     JWT_SECRET,
     { expiresIn: '7d' }
@@ -55,7 +58,36 @@ export async function getSession(): Promise<UserSession | null> {
     const cookieStore = cookies();
     const token = cookieStore.get(COOKIE_NAME)?.value;
     if (!token) return null;
-    return verifyUserToken(token);
+    const decoded = verifyUserToken(token);
+    if (!decoded) return null;
+
+    // Verify live user existence, role, and tokenVersion to immediately revoke stale tokens
+    const dbUser = await prisma.user.findUnique({
+      where: { id: decoded.id },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        firstName: true,
+        lastName: true,
+        studentId: true,
+        tokenVersion: true,
+      },
+    });
+
+    if (!dbUser || (decoded.tokenVersion ?? 0) !== dbUser.tokenVersion) {
+      return null;
+    }
+
+    return {
+      id: dbUser.id,
+      email: dbUser.email,
+      role: dbUser.role as UserRole,
+      firstName: dbUser.firstName,
+      lastName: dbUser.lastName,
+      studentId: dbUser.studentId,
+      tokenVersion: dbUser.tokenVersion,
+    };
   } catch {
     return null;
   }

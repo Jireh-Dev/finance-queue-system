@@ -49,3 +49,14 @@ export function getDisplayReferenceNumber(appt: { id: string; referenceNumber?: 
   return appt.referenceNumber || `UA-${appt.id.slice(-8).toUpperCase()}`;
 }
 
+export const SAFE_USER_SELECT = {
+  id: true,
+  email: true,
+  firstName: true,
+  lastName: true,
+  phone: true,
+  studentId: true,
+  role: true,
+  createdAt: true,
+} as const;
+

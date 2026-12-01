@@ -1,19 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import { getSession } from '@/lib/auth';
+import { getPHTDayRange } from '@/lib/date-utils';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
     const session = await getSession();
-    if (!session || (session.role !== 'ADMIN' && session.role !== 'STAFF')) {
+    if (!session || (session.role !== 'ADMIN' && session.role !== 'STAFF' && session.role !== 'CASHIER')) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
 
-    const today = new Date();
-    const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
+    const { startOfDay, endOfDay } = getPHTDayRange();
 
     const [
       totalAppointments,
@@ -56,7 +55,7 @@ export async function GET(req: NextRequest) {
       }),
       prisma.user.count(),
       prisma.auditLog.count({
-        where: { action: 'QR_INVALID' },
+        where: { action: { in: ['QR_INVALID', 'TOKEN_VALIDATION_FAILED', 'KIOSK_SCAN_FAILED'] } },
       }),
       prisma.appointment.findMany({
         where: { appointmentDate: { gte: startOfDay, lt: endOfDay } },

@@ -64,4 +64,16 @@ export function getPHTSlotWindow(appointmentDate: Date | string | number, timeSl
   return { startTime, endTime, startStr, endStr };
 }
 
+/**
+ * Returns today's calendar date as YYYY-MM-DD in Asia/Manila (PHT, UTC+8),
+ * avoiding the midnight–8:00 AM PHT off-by-one-day bug when using UTC toISOString().
+ */
+export function getTodayPHTDateString(): string {
+  const pht = new Date(Date.now() + PHT_OFFSET_MS);
+  const year = pht.getUTCFullYear();
+  const month = String(pht.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(pht.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 

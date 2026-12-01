@@ -3,6 +3,9 @@ import prisma from '@/lib/db';
 import { getSession, hashPassword } from '@/lib/auth';
 import { createAuditLog } from '@/lib/audit';
 import { strongPasswordSchema } from '@/lib/validations';
+import { SAFE_USER_SELECT } from '@/lib/constants';
+
+const ALLOWED_ROLES = ['STUDENT', 'PARENT', 'STAFF', 'CASHIER', 'ADMIN', 'KIOSK'] as const;
 
 export const dynamic = 'force-dynamic';
 
@@ -52,7 +55,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'All primary fields are required' }, { status: 400 });
     }
 
-    if (!['STUDENT', 'PARENT', 'STAFF', 'ADMIN', 'KIOSK'].includes(role)) {
+    if (!ALLOWED_ROLES.includes(role)) {
       return NextResponse.json({ error: 'Invalid user role specified' }, { status: 400 });
     }
 
@@ -83,6 +86,7 @@ export async function POST(req: NextRequest) {
         phone: phone?.trim() || null,
         studentId: studentId?.trim() || null,
       },
+      select: SAFE_USER_SELECT,
     });
 
     await createAuditLog({
@@ -110,7 +114,19 @@ export async function PATCH(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
 
     const updateData: any = {};
-    if (role) updateData.role = role;
+    if (role) {
+      if (!ALLOWED_ROLES.includes(role)) {
+        return NextResponse.json({ error: 'Invalid user role specified' }, { status: 400 });
+      }
+      if (id === session.id && role !== 'ADMIN') {
+        return NextResponse.json(
+          { error: 'Administrators cannot demote their own account.' },
+          { status: 400 }
+        );
+      }
+      updateData.role = role;
+      updateData.tokenVersion = { increment: 1 };
+    }
     if (firstName) updateData.firstName = firstName.trim();
     if (lastName) updateData.lastName = lastName.trim();
     if (phone !== undefined) updateData.phone = phone ? phone.trim() : null;
@@ -125,11 +141,13 @@ export async function PATCH(req: NextRequest) {
         );
       }
       updateData.passwordHash = await hashPassword(password);
+      updateData.tokenVersion = { increment: 1 };
     }
 
     const updated = await prisma.user.update({
       where: { id },
       data: updateData,
+      select: SAFE_USER_SELECT,
     });
 
     await createAuditLog({

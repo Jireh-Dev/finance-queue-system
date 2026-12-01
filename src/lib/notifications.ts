@@ -1,5 +1,5 @@
-import nodemailer, { Transporter } from 'nodemailer';
 import prisma from '@/lib/db';
+import { getSharedTransporter, getFromAddress } from '@/lib/mailer';
 
 interface SendNotificationOptions {
   to: string;
@@ -25,42 +25,7 @@ interface SendNotificationOptions {
   };
 }
 
-let cachedTransporter: Transporter | null = null;
-
-async function getTransporter(): Promise<Transporter | null> {
-  if (cachedTransporter) return cachedTransporter;
-
-  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
-    cachedTransporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port: Number(process.env.SMTP_PORT) || 587,
-      secure: process.env.SMTP_SECURE === 'true',
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
-      },
-    });
-    return cachedTransporter;
-  }
-
-  // Fallback to test ethereal account or graceful development console log
-  try {
-    const testAccount = await nodemailer.createTestAccount();
-    cachedTransporter = nodemailer.createTransport({
-      host: 'smtp.ethereal.email',
-      port: 587,
-      secure: false,
-      auth: {
-        user: testAccount.user,
-        pass: testAccount.pass,
-      },
-    });
-    return cachedTransporter;
-  } catch (err) {
-    console.warn('Could not initialize ethereal email transport; falling back to logged alerts.');
-    return null;
-  }
-}
+// Uses shared transporter from src/lib/mailer.ts
 
 export async function sendQueueNotification({
   to,
@@ -225,9 +190,9 @@ export async function sendQueueNotification({
         .catch((err) => console.warn('Could not persist in-app notification:', err));
     }
 
-    const transporter = await getTransporter();
+    const transporter = getSharedTransporter();
     if (transporter) {
-      const fromAddress = process.env.SMTP_FROM || '"UA Finance Office" <finance@ua.edu.ph>';
+      const fromAddress = getFromAddress();
       const info = await transporter.sendMail({
         from: fromAddress,
         to,

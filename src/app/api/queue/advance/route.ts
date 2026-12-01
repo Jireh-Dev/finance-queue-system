@@ -5,6 +5,8 @@ import { createAuditLog } from '@/lib/audit';
 import { queueAdvanceSchema, formatZodError } from '@/lib/validations';
 import { broadcastQueueUpdate } from '@/lib/events';
 import { sendQueueNotification } from '@/lib/notifications';
+import { getPHTDayRange } from '@/lib/date-utils';
+import { SAFE_USER_SELECT } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,29 +36,45 @@ export async function POST(req: NextRequest) {
 
     if (action === 'CALL_NEXT') {
       const assignedCounter = counterName || 'Window 1 - Cashier';
+      const { startOfDay, endOfDay } = getPHTDayRange();
 
-      // Atomic fetch and transition to SERVING inside a transaction to prevent two cashiers calling the same student
-      const updated = await prisma.$transaction(async (tx) => {
-        const nextVisitor = await tx.appointment.findFirst({
-          where: { status: 'CHECKED_IN' },
+      // Optimistic concurrency loop scoped to today's PHT date range:
+      // prevents two cashiers clicking simultaneously from claiming the same visitor
+      let updated: any = null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const nextVisitor = await prisma.appointment.findFirst({
+          where: {
+            status: 'CHECKED_IN',
+            appointmentDate: { gte: startOfDay, lt: endOfDay },
+          },
           orderBy: [{ queueNumber: 'asc' }, { checkInTime: 'asc' }],
-          include: { user: true },
+          select: { id: true },
         });
 
         if (!nextVisitor) {
-          return null;
+          break;
         }
 
-        return await tx.appointment.update({
-          where: { id: nextVisitor.id },
+        const claimed = await prisma.appointment.updateMany({
+          where: {
+            id: nextVisitor.id,
+            status: 'CHECKED_IN',
+          },
           data: {
             status: 'SERVING',
             servedTime: new Date(),
             counterName: assignedCounter,
           },
-          include: { user: true },
         });
-      });
+
+        if (claimed.count === 1) {
+          updated = await prisma.appointment.findUnique({
+            where: { id: nextVisitor.id },
+            include: { user: { select: SAFE_USER_SELECT } },
+          });
+          break;
+        }
+      }
 
       if (!updated) {
         return NextResponse.json(
@@ -116,13 +134,30 @@ export async function POST(req: NextRequest) {
 
     const appointment = await prisma.appointment.findUnique({
       where: { id: appointmentId },
-      include: { user: true },
+      include: { user: { select: SAFE_USER_SELECT } },
     });
 
     if (!appointment) {
       return NextResponse.json(
         { error: 'Appointment not found' },
         { status: 404 }
+      );
+    }
+
+    // Strict State Machine Validation
+    const allowedTransitions: Record<string, string[]> = {
+      START_SERVING: ['CHECKED_IN'],
+      COMPLETE: ['SERVING'],
+      MARK_MISSED: ['CHECKED_IN', 'SERVING'],
+      REVERT_TO_WAITING: ['SERVING'],
+    };
+
+    if (!allowedTransitions[action]?.includes(appointment.status)) {
+      return NextResponse.json(
+        {
+          error: `Invalid state transition: cannot perform ${action} on an appointment in '${appointment.status}' status.`,
+        },
+        { status: 400 }
       );
     }
 
@@ -154,7 +189,7 @@ export async function POST(req: NextRequest) {
     const updated = await prisma.appointment.update({
       where: { id: appointmentId },
       data: updateData,
-      include: { user: true },
+      include: { user: { select: SAFE_USER_SELECT } },
     });
 
     await createAuditLog({

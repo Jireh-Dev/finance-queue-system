@@ -6,36 +6,36 @@ const prisma = new PrismaClient();
 async function main() {
   console.log('--- Seeding Database (Admin, Cashiers, Kiosk) ---');
 
-  // Task 2: Production Guard for Database Seeding (deleteMany)
-  // Prevent accidental database wipes on production if `npm run db:seed` is run against live database
-  const isProduction = process.env.NODE_ENV === 'production';
-  const allowProdSeed = process.env.ALLOW_PROD_SEED === 'true';
+  // Require explicit credentials from environment variables (never hardcode default passwords)
+  const adminEmail = (process.env.SEED_ADMIN_EMAIL || '').toLowerCase().trim();
+  const adminPasswordRaw = process.env.SEED_ADMIN_PASSWORD || '';
+  const cashierEmail = (process.env.SEED_CASHIER_EMAIL || 'cashier@ua.edu.ph').toLowerCase().trim();
+  const cashierPasswordRaw = process.env.SEED_CASHIER_PASSWORD || adminPasswordRaw;
+  const cashier2Email = (process.env.SEED_CASHIER2_EMAIL || 'cashier2@ua.edu.ph').toLowerCase().trim();
+  const cashier2PasswordRaw = process.env.SEED_CASHIER2_PASSWORD || cashierPasswordRaw;
+  const kioskEmail = (process.env.SEED_KIOSK_EMAIL || 'kiosk@ua.edu.ph').toLowerCase().trim();
+  const kioskPasswordRaw = process.env.SEED_KIOSK_PASSWORD || adminPasswordRaw;
 
-  if (isProduction && !allowProdSeed) {
+  if (!adminEmail || !adminPasswordRaw) {
     throw new Error(
-      'FATAL: Database seeding with deleteMany() is blocked in production. ' +
-      'To force seeding on production, explicitly set ALLOW_PROD_SEED=true in the environment.'
+      'FATAL: SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD environment variables are required to run seed.js.'
     );
   }
 
-  // Clean existing data
+  // Safety guard: refuse to wipe existing data unless explicitly authorized
+  const allowDbWipe =
+    process.env.ALLOW_DB_WIPE === 'true' || process.argv.includes('--force');
+
+  if (!allowDbWipe) {
+    throw new Error(
+      'FATAL: Database wipe blocked. Pass --force or set ALLOW_DB_WIPE=true to confirm wiping and re-seeding.'
+    );
+  }
+
+  await prisma.notification.deleteMany();
   await prisma.auditLog.deleteMany();
   await prisma.appointment.deleteMany();
   await prisma.user.deleteMany();
-
-  // Task 1: Secure Seed Credentials via Environment Variables
-  // Read credentials from environment variables with local development fallbacks only
-  const adminEmail = (process.env.ADMIN_EMAIL || 'admin@ua.edu.ph').toLowerCase().trim();
-  const adminPasswordRaw = process.env.ADMIN_PASSWORD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@123';
-
-  const cashierEmail = (process.env.CASHIER_EMAIL || 'cashier@ua.edu.ph').toLowerCase().trim();
-  const cashierPasswordRaw = process.env.CASHIER_PASSWORD || process.env.INITIAL_CASHIER_PASSWORD || 'Cashier@123';
-
-  const cashier2Email = (process.env.CASHIER2_EMAIL || 'cashier2@ua.edu.ph').toLowerCase().trim();
-  const cashier2PasswordRaw = process.env.CASHIER2_PASSWORD || cashierPasswordRaw;
-
-  const kioskEmail = (process.env.KIOSK_EMAIL || 'kiosk@ua.edu.ph').toLowerCase().trim();
-  const kioskPasswordRaw = process.env.KIOSK_PASSWORD || process.env.INITIAL_KIOSK_PASSWORD || 'Kiosk@123';
 
   const salt = await bcrypt.genSalt(10);
   const adminPassword = await bcrypt.hash(adminPasswordRaw, salt);
@@ -43,7 +43,6 @@ async function main() {
   const cashier2Password = await bcrypt.hash(cashier2PasswordRaw, salt);
   const kioskPassword = await bcrypt.hash(kioskPasswordRaw, salt);
 
-  // 1. Create Administrator
   await prisma.user.create({
     data: {
       email: adminEmail,
@@ -55,7 +54,6 @@ async function main() {
     },
   });
 
-  // 2. Create Cashier 1
   await prisma.user.create({
     data: {
       email: cashierEmail,
@@ -67,7 +65,6 @@ async function main() {
     },
   });
 
-  // 3. Create Cashier 2
   await prisma.user.create({
     data: {
       email: cashier2Email,
@@ -79,7 +76,6 @@ async function main() {
     },
   });
 
-  // 4. Create Dedicated Door Kiosk Terminal
   await prisma.user.create({
     data: {
       email: kioskEmail,

@@ -75,10 +75,10 @@ export async function GET(req: NextRequest) {
         user: {
           select: {
             id: true,
-            email: true,
+            email: session.role === 'ADMIN' || session.role === 'STUDENT' || session.role === 'PARENT',
             firstName: true,
             lastName: true,
-            phone: true,
+            phone: session.role === 'ADMIN' || session.role === 'STUDENT' || session.role === 'PARENT',
             studentId: true,
             role: true,
           },
@@ -90,7 +90,13 @@ export async function GET(req: NextRequest) {
       ],
     });
 
-    return NextResponse.json({ appointments });
+    // Sanitize raw qrToken for STAFF / KIOSK bulk reads so only owner or ADMIN sees it
+    const sanitizedAppointments =
+      session.role === 'STAFF' || session.role === 'CASHIER' || session.role === 'KIOSK'
+        ? appointments.map(({ qrToken: _qr, ...rest }) => rest)
+        : appointments;
+
+    return NextResponse.json({ appointments: sanitizedAppointments });
   } catch (error) {
     console.error('Fetch appointments error:', error);
     return NextResponse.json({ error: 'Failed to fetch appointments' }, { status: 500 });
@@ -153,74 +159,109 @@ export async function POST(req: NextRequest) {
     }
 
     const slotInfo = availability.slots.find((s) => s.slot === timeSlot);
-    if (slotInfo?.isClosed) {
+    if (!slotInfo) {
+      return NextResponse.json(
+        { error: `Invalid or inactive time slot "${timeSlot}". Please select an active slot.` },
+        { status: 400 }
+      );
+    }
+
+    if (slotInfo.isClosed) {
       return NextResponse.json(
         { error: `The time slot "${timeSlot}" is currently closed/unavailable.` },
         { status: 400 }
       );
     }
 
-    const effectiveCapacity = slotInfo?.maxCapacity ?? MAX_SLOT_CAPACITY;
-    const { startOfDay: targetStartOfDay, endOfDay: targetEndOfDay } = getPHTDayRange(apptDate);
-
-    const existingCount = await prisma.appointment.count({
-      where: {
-        appointmentDate: {
-          gte: targetStartOfDay,
-          lt: targetEndOfDay,
-        },
-        timeSlot,
-        status: {
-          notIn: ['CANCELLED', 'EXPIRED'],
-        },
-      },
-    });
-
-    if (existingCount >= effectiveCapacity) {
+    // Reject booking for a slot whose end time has already passed in PHT
+    const slotWindow = getPHTSlotWindow(apptDate, timeSlot);
+    if (slotWindow && new Date() >= slotWindow.endTime) {
       return NextResponse.json(
-        {
-          error: `The time slot "${timeSlot}" is already fully booked (${effectiveCapacity}/${effectiveCapacity}). Please choose another slot.`,
-        },
-        { status: 409 }
+        { error: `The time slot "${timeSlot}" has already passed for this date.` },
+        { status: 400 }
       );
     }
+
+    // Enforce per-user active appointment limit (max 2 active appointments for Student/Parent)
+    if (session.role === 'STUDENT' || session.role === 'PARENT') {
+      const activeUserAppts = await prisma.appointment.count({
+        where: {
+          userId: session.id,
+          status: { in: ['PENDING', 'CONFIRMED', 'CHECKED_IN', 'SERVING'] },
+        },
+      });
+      if (activeUserAppts >= 2) {
+        return NextResponse.json(
+          {
+            error:
+              'You already have 2 active appointments. Please complete or cancel an existing appointment before booking another.',
+          },
+          { status: 409 }
+        );
+      }
+    }
+
+    const effectiveCapacity = slotInfo.maxCapacity ?? MAX_SLOT_CAPACITY;
+    const { startOfDay: targetStartOfDay, endOfDay: targetEndOfDay } = getPHTDayRange(apptDate);
 
     // Generate secure CSPRNG token and unique Reference Number
     const qrToken = generateCSPRNGToken();
     const referenceNumber = `UA-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const slotWindow = getPHTSlotWindow(apptDate, timeSlot);
     const appointmentEnd =
       slotWindow?.endTime ||
       new Date(apptDate.getFullYear(), apptDate.getMonth(), apptDate.getDate(), 23, 59, 59, 999);
     const expiresAt = appointmentEnd;
 
-    const appointment = await prisma.appointment.create({
-      data: {
-        referenceNumber,
-        userId: session.id,
-        purpose: formattedPurpose,
-        appointmentDate: apptDate,
-        timeSlot,
-        status: 'CONFIRMED',
-        qrToken,
-        isUsed: false,
-        expiresAt,
-        remarks: remarks || null,
-      },
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            firstName: true,
-            lastName: true,
-            phone: true,
-            studentId: true,
-            role: true,
+    // Atomic capacity check and appointment creation inside Serializable transaction
+    const appointment = await prisma.$transaction(
+      async (tx) => {
+        const existingCount = await tx.appointment.count({
+          where: {
+            appointmentDate: {
+              gte: targetStartOfDay,
+              lt: targetEndOfDay,
+            },
+            timeSlot,
+            status: {
+              notIn: ['CANCELLED', 'EXPIRED'],
+            },
           },
-        },
+        });
+
+        if (existingCount >= effectiveCapacity) {
+          throw new Error(`SLOT_FULL:${effectiveCapacity}`);
+        }
+
+        return await tx.appointment.create({
+          data: {
+            referenceNumber,
+            userId: session.id,
+            purpose: formattedPurpose,
+            appointmentDate: apptDate,
+            timeSlot,
+            status: 'CONFIRMED',
+            qrToken,
+            isUsed: false,
+            expiresAt,
+            remarks: remarks || null,
+          },
+          include: {
+            user: {
+              select: {
+                id: true,
+                email: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+                studentId: true,
+                role: true,
+              },
+            },
+          },
+        });
       },
-    });
+      { isolationLevel: 'Serializable' }
+    );
 
     // Record audit logs
     const ipAddress = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
@@ -270,7 +311,16 @@ export async function POST(req: NextRequest) {
     }).catch((err) => console.error('Notification error:', err));
 
     return NextResponse.json({ success: true, appointment }, { status: 201 });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.message?.startsWith('SLOT_FULL:')) {
+      const cap = error.message.split(':')[1];
+      return NextResponse.json(
+        {
+          error: `The time slot is already fully booked (${cap}/${cap}). Please choose another slot.`,
+        },
+        { status: 409 }
+      );
+    }
     console.error('Create appointment error:', error);
     return NextResponse.json(
       { error: 'Failed to create appointment' },

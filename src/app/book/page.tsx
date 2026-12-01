@@ -16,6 +16,7 @@ import {
   Shield,
 } from 'lucide-react';
 import { FINANCE_PURPOSES, TIME_SLOTS, getDisplayReferenceNumber } from '@/lib/constants';
+import { getTodayPHTDateString } from '@/lib/date-utils';
 import QRModal from '@/components/QRModal';
 
 export default function BookAppointmentPage() {
@@ -26,10 +27,7 @@ export default function BookAppointmentPage() {
   // Form states
   const [selectedPurposes, setSelectedPurposes] = useState<string[]>([]);
   const [customPurpose, setCustomPurpose] = useState('');
-  const [appointmentDate, setAppointmentDate] = useState(() => {
-    const d = new Date();
-    return d.toISOString().split('T')[0];
-  });
+  const [appointmentDate, setAppointmentDate] = useState(() => getTodayPHTDateString());
   const [timeSlot, setTimeSlot] = useState(TIME_SLOTS[2]); // 09:00 AM - 09:30 AM
 
   // Slot Capacity Tracking
@@ -370,7 +368,7 @@ export default function BookAppointmentPage() {
                   <input
                     type="date"
                     required
-                    min={new Date().toISOString().split('T')[0]}
+                    min={getTodayPHTDateString()}
                     value={appointmentDate}
                     onChange={(e) => setAppointmentDate(e.target.value)}
                     className="min-h-[44px] w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-ua-blue font-medium"

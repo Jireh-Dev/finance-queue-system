@@ -1,38 +1,61 @@
-import nodemailer from 'nodemailer';
+import nodemailer, { Transporter } from 'nodemailer';
+
+let cachedTransporter: Transporter | null = null;
 
 /**
- * Configure standard Nodemailer transporter.
- * Prioritizes Gmail SMTP credentials (GMAIL_USER / GMAIL_APP_PASSWORD or SMTP_USER / SMTP_PASS).
- * Gracefully falls back to console logging in development if credentials are not configured.
+ * Shared Nodemailer transporter supporting Gmail (GMAIL_USER + GMAIL_APP_PASSWORD)
+ * and generic SMTP (SMTP_HOST / SMTP_USER / SMTP_PASS).
+ * Returns null if no credentials are configured (never falls back to Ethereal in production).
  */
-function createTransporter() {
-  const user = process.env.GMAIL_USER || process.env.SMTP_USER;
-  const pass = process.env.GMAIL_APP_PASSWORD || process.env.SMTP_PASS;
+export function getSharedTransporter(): Transporter | null {
+  if (cachedTransporter) return cachedTransporter;
 
-  if (user && pass) {
-    return nodemailer.createTransport({
-      service: 'gmail',
+  const gmailUser = process.env.GMAIL_USER;
+  const gmailPass = process.env.GMAIL_APP_PASSWORD;
+
+  if (gmailUser && gmailPass) {
+    cachedTransporter = nodemailer.createTransport({
+      host: 'smtp.gmail.com',
+      port: 465,
+      secure: true,
       auth: {
-        user,
-        pass,
+        user: gmailUser,
+        pass: gmailPass,
       },
     });
+    return cachedTransporter;
   }
 
-  // Fallback to custom SMTP host if defined
-  if (process.env.SMTP_HOST) {
-    return nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
+  const smtpHost = process.env.SMTP_HOST;
+  const smtpUser = process.env.SMTP_USER;
+  const smtpPass = process.env.SMTP_PASS;
+
+  if (smtpHost) {
+    cachedTransporter = nodemailer.createTransport({
+      host: smtpHost,
       port: Number(process.env.SMTP_PORT) || 587,
       secure: process.env.SMTP_SECURE === 'true',
-      auth: {
-        user: user || '',
-        pass: pass || '',
-      },
+      auth: smtpUser && smtpPass ? { user: smtpUser, pass: smtpPass } : undefined,
     });
+    return cachedTransporter;
   }
 
   return null;
+}
+
+export function getFromAddress(): string {
+  if (process.env.SMTP_FROM) return process.env.SMTP_FROM;
+  if (process.env.GMAIL_USER) return `"UA Finance Portal" <${process.env.GMAIL_USER}>`;
+  return '"UA Finance Portal" <no-reply@ua.edu.ph>';
+}
+
+export function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export interface SendPasswordResetEmailParams {
@@ -41,20 +64,15 @@ export interface SendPasswordResetEmailParams {
   resetUrl: string;
 }
 
-/**
- * Sends a password reset email containing a secure one-time link.
- */
 export async function sendPasswordResetEmail({
   to,
   recipientName,
   resetUrl,
-}: SendPasswordResetEmailParams): Promise<{ success: boolean; messageId?: string; error?: any }> {
+}: SendPasswordResetEmailParams): Promise<{ success: boolean; messageId?: string; error?: unknown }> {
   try {
-    const transporter = createTransporter();
-    const fromAddress =
-      process.env.SMTP_FROM ||
-      (process.env.GMAIL_USER ? `"UA Finance Portal" <${process.env.GMAIL_USER}>` : '"UA Finance Portal" <no-reply@ua.edu.ph>');
-
+    const transporter = getSharedTransporter();
+    const fromAddress = getFromAddress();
+    const safeName = escapeHtml(recipientName || 'User');
     const subject = '[UA Finance] Reset Your Account Password';
 
     const html = `
@@ -63,11 +81,11 @@ export async function sendPasswordResetEmail({
           <h2 style="color: #003876; margin: 0; font-size: 22px;">University of the Assumption</h2>
           <p style="color: #64748b; font-size: 13px; margin: 4px 0;">Finance & Queue Management Portal</p>
         </div>
-        
+
         <div style="background-color: #f8fafc; border-left: 4px solid #003876; padding: 16px; border-radius: 6px; margin-bottom: 24px;">
           <h3 style="color: #003876; margin: 0 0 8px 0; font-size: 16px;">Password Reset Request</h3>
           <p style="margin: 0; font-size: 14px; color: #334155;">
-            Hello <strong>${recipientName}</strong>,
+            Hello <strong>${safeName}</strong>,
           </p>
           <p style="margin: 8px 0 0 0; font-size: 14px; color: #334155;">
             We received a request to reset your password for the UA Finance Portal. Click the button below to set a new password:
@@ -75,7 +93,7 @@ export async function sendPasswordResetEmail({
         </div>
 
         <div style="text-align: center; margin: 32px 0;">
-          <a href="${resetUrl}" 
+          <a href="${resetUrl}"
              style="background-color: #003876; color: #ffffff; text-decoration: none; padding: 12px 28px; font-weight: bold; font-size: 14px; border-radius: 8px; display: inline-block; box-shadow: 0 2px 4px rgba(0, 56, 118, 0.2);">
             Reset Password
           </a>
@@ -101,13 +119,12 @@ export async function sendPasswordResetEmail({
       });
       console.log(`[Password Reset Email Sent] To: ${to} | MessageId: ${info.messageId}`);
       return { success: true, messageId: info.messageId };
-    } else {
-      console.log(`[Password Reset Simulated (No SMTP Configured)] To: ${to} | Reset Link: ${resetUrl}`);
-      return { success: true };
     }
+
+    console.warn(`[Password Reset Skipped (No SMTP Configured)] To: ${to}`);
+    return { success: false, error: 'SMTP not configured' };
   } catch (error) {
     console.error('Failed to send password reset email:', error);
     return { success: false, error };
   }
 }
-

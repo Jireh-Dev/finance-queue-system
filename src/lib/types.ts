@@ -19,6 +19,7 @@ export interface UserSession {
   firstName: string;
   lastName: string;
   studentId?: string | null;
+  tokenVersion?: number;
 }
 
 export interface AppointmentWithUser {

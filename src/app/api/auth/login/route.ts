@@ -9,18 +9,18 @@ export async function POST(req: NextRequest) {
   try {
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
 
-    // Rate Limiting: 5 attempts per minute per IP
-    const rateLimit = checkRateLimit(`login:${ip}`, { limit: 5, windowSeconds: 60 });
-    if (!rateLimit.allowed) {
+    // Rate Limiting: higher IP threshold (25/min) for shared campus Wi-Fi/NAT, plus strict per-email+IP lockout
+    const ipRateLimit = checkRateLimit(`login-ip:${ip}`, { limit: 25, windowSeconds: 60 });
+    if (!ipRateLimit.allowed) {
       return NextResponse.json(
         {
-          error: `Too many login attempts. Please try again in ${rateLimit.retryAfterSeconds} seconds.`,
-          retryAfter: rateLimit.retryAfterSeconds,
+          error: `Too many login attempts from this network. Please try again in ${ipRateLimit.retryAfterSeconds} seconds.`,
+          retryAfter: ipRateLimit.retryAfterSeconds,
         },
         {
           status: 429,
           headers: {
-            'Retry-After': String(rateLimit.retryAfterSeconds),
+            'Retry-After': String(ipRateLimit.retryAfterSeconds),
           },
         }
       );
@@ -41,8 +41,8 @@ export async function POST(req: NextRequest) {
     const { email, password } = validation.data;
     const normalizedEmail = email.toLowerCase().trim();
 
-    // Task 3: Distributed Rate-Limiting per targeted account/email across Vercel serverless instances
-    const accountRateLimit = await checkDistributedRateLimit(`auth:${normalizedEmail}`, {
+    // Distributed Rate-Limiting per targeted account + IP
+    const accountRateLimit = await checkDistributedRateLimit(`auth:${normalizedEmail}:${ip}`, {
       limit: 5,
       windowSeconds: 60,
     });
@@ -61,32 +61,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let user = await prisma.user.findUnique({
-      where: { email },
+    const user = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
     });
-
-    // Safety fallback: if configured admin logs into an unseeded production database, auto-provision on-the-fly
-    const configuredAdminEmail = (process.env.ADMIN_EMAIL || 'admin@ua.edu.ph').toLowerCase().trim();
-    const configuredAdminPassword = process.env.ADMIN_PASSWORD || process.env.INITIAL_ADMIN_PASSWORD || 'Admin@123';
-
-    if (!user && normalizedEmail === configuredAdminEmail && password === configuredAdminPassword) {
-      try {
-        const { hashPassword } = await import('@/lib/auth');
-        const defaultAdminHash = await hashPassword(configuredAdminPassword);
-        user = await prisma.user.create({
-          data: {
-            email: configuredAdminEmail,
-            passwordHash: defaultAdminHash,
-            role: 'ADMIN',
-            firstName: 'Finance',
-            lastName: 'Director',
-            phone: '+63 917 123 4567',
-          },
-        });
-      } catch (provisionErr) {
-        console.error('Failed on-the-fly admin provisioning:', provisionErr);
-      }
-    }
 
     if (!user) {
       await createAuditLog({

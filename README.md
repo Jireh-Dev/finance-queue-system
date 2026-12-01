@@ -23,7 +23,7 @@ Accounts for institutional operations (Administrator, Cashier, Door Kiosk) are p
 | **Door Kiosk** | `kiosk@ua.edu.ph` | Door Scanner Terminal |
 | **Administrator** | `admin@ua.edu.ph` | Finance Director |
 
-> **Note:** Initial passwords should be set via environment variables in production (`INITIAL_ADMIN_PASSWORD`, etc.) or configured securely by the system administrator upon first setup.
+> **Note:** Initial passwords are never hardcoded in production. Set `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_CASHIER_PASSWORD`, and `SEED_KIOSK_PASSWORD` in your environment before running the seed script.
 
 ---
 
@@ -66,7 +66,7 @@ Accounts for institutional operations (Administrator, Cashier, Door Kiosk) are p
 
 ### D. Public Live Queue Display Board (`/queue`)
 * Fullscreen-ready digital signage board for lobby TV displays.
-* Real-time polling mechanism (every 3 seconds) for live queue updates without page reloads.
+* On Vercel serverless deployments, real-time queue synchronization uses **Server-Sent Events (SSE)** paired with an automatic **3.5-second polling fallback** so cross-instance queue updates remain consistent.
 * Multi-window "Now Serving" counter cards and "Next in Line" waiting list.
 
 ### E. Administrator Console (`/admin`)
@@ -94,11 +94,13 @@ Accounts for institutional operations (Administrator, Cashier, Door Kiosk) are p
    npm install
    ```
 
-2. **Database Migration & Seeding:**
+2. **Environment & Database Setup:**
+   Copy `.env.example` to `.env` and fill in your `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`, `GMAIL_USER` / `GMAIL_APP_PASSWORD`, `CRON_SECRET`, and `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`.
    ```bash
    npx prisma generate
    npx prisma db push
-   node prisma/seed.js
+   # To wipe and re-seed an environment, explicitly pass --force or set ALLOW_DB_WIPE=true
+   node prisma/seed.js --force
    ```
 
 3. **Start the Development Server:**
