@@ -4,7 +4,7 @@ import { jwtVerify } from 'jose/jwt/verify';
 interface UserJwtPayload {
   id: string;
   email: string;
-  role: 'STUDENT' | 'PARENT' | 'STAFF' | 'ADMIN' | 'KIOSK';
+  role: 'STUDENT' | 'PARENT' | 'STAFF' | 'CASHIER' | 'ADMIN' | 'KIOSK';
   firstName: string;
   lastName: string;
   studentId?: string | null;
@@ -61,7 +61,7 @@ export async function middleware(request: NextRequest) {
     }
     if (user.role !== 'ADMIN') {
       // Non-admins redirected to their appropriate role portal
-      const targetUrl = user.role === 'STAFF' ? '/staff' : '/dashboard';
+      const targetUrl = user.role === 'STAFF' || user.role === 'CASHIER' ? '/staff' : '/dashboard';
       return NextResponse.redirect(new URL(targetUrl, request.url));
     }
   }
@@ -71,7 +71,7 @@ export async function middleware(request: NextRequest) {
     if (!user) {
       return clearCookieAndRedirectToLogin();
     }
-    if (user.role !== 'STAFF' && user.role !== 'ADMIN') {
+    if (user.role !== 'STAFF' && user.role !== 'CASHIER' && user.role !== 'ADMIN') {
       return NextResponse.redirect(new URL('/dashboard', request.url));
     }
   }
@@ -89,7 +89,7 @@ export async function middleware(request: NextRequest) {
       if (user.role === 'ADMIN') {
         return NextResponse.redirect(new URL('/admin', request.url));
       }
-      if (user.role === 'STAFF') {
+      if (user.role === 'STAFF' || user.role === 'CASHIER') {
         return NextResponse.redirect(new URL('/staff', request.url));
       }
       if (user.role === 'KIOSK') {
@@ -104,7 +104,7 @@ export async function middleware(request: NextRequest) {
     if (!user) {
       return clearCookieAndRedirectToLogin();
     }
-    if (user.role !== 'KIOSK' && user.role !== 'STAFF' && user.role !== 'ADMIN') {
+    if (user.role !== 'KIOSK' && user.role !== 'STAFF' && user.role !== 'CASHIER' && user.role !== 'ADMIN') {
       return NextResponse.redirect(new URL('/dashboard', request.url));
     }
   }

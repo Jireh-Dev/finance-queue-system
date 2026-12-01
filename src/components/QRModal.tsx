@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Download, Printer, ShieldCheck, Calendar, Clock, User, Hash, Copy, Check } from 'lucide-react';
 import StatusBadge from './StatusBadge';
+import { getDisplayReferenceNumber } from '@/lib/constants';
 
 interface QRModalProps {
   appointmentId: string;
@@ -44,14 +45,110 @@ export default function QRModal({ appointmentId, onClose }: QRModalProps) {
     }
   };
 
-  const handleDownload = () => {
-    if (!data?.dataUrl) return;
-    const link = document.createElement('a');
-    link.href = data.dataUrl;
-    link.download = `UA-Finance-QR-${data.appointment?.id || 'ticket'}.png`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleDownload = async () => {
+    if (!data?.dataUrl || !data?.appointment) return;
+    const appt = data.appointment;
+    const refNo = appt.referenceNumber || getDisplayReferenceNumber(appt);
+
+    try {
+      const canvas = document.createElement('canvas');
+      const width = 640;
+      const height = 840;
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable');
+
+      // White background
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, width, height);
+
+      // Header bar
+      ctx.fillStyle = '#004B87';
+      ctx.fillRect(0, 0, width, 110);
+      ctx.fillStyle = '#EAA023';
+      ctx.fillRect(0, 110, width, 6);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 24px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('UNIVERSITY OF THE ASSUMPTION', width / 2, 52);
+      ctx.fillStyle = '#DBEAFE';
+      ctx.font = '16px sans-serif';
+      ctx.fillText('Finance & Accounting Office • Official QR Ticket', width / 2, 84);
+
+      // Load QR image
+      const qrImg = new Image();
+      qrImg.crossOrigin = 'anonymous';
+      await new Promise<void>((resolve, reject) => {
+        qrImg.onload = () => resolve();
+        qrImg.onerror = () => reject(new Error('QR image load failed'));
+        qrImg.src = data.dataUrl;
+      });
+
+      const qrSize = 320;
+      const qrX = (width - qrSize) / 2;
+      const qrY = 140;
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(qrX - 12, qrY - 12, qrSize + 24, qrSize + 24);
+      ctx.drawImage(qrImg, qrX, qrY, qrSize, qrSize);
+
+      // Reference Number Pill
+      ctx.fillStyle = '#EFF6FF';
+      ctx.fillRect(80, 490, width - 160, 44);
+      ctx.fillStyle = '#004B87';
+      ctx.font = 'bold 20px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`REF: ${refNo}`, width / 2, 519);
+
+      // Schedule Details
+      ctx.textAlign = 'left';
+      const startX = 64;
+      let y = 578;
+      const drawRow = (label: string, val: string) => {
+        ctx.fillStyle = '#64748B';
+        ctx.font = 'bold 15px sans-serif';
+        ctx.fillText(label, startX, y);
+        ctx.fillStyle = '#0F172A';
+        ctx.font = '16px sans-serif';
+        const truncated = val.length > 42 ? val.slice(0, 39) + '...' : val;
+        ctx.fillText(truncated, startX + 150, y);
+        y += 36;
+      };
+
+      const dateStr = new Date(appt.appointmentDate).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+      drawRow('Visitor:', appt.studentName || 'Visitor');
+      if (appt.studentId) drawRow('Student ID:', appt.studentId);
+      drawRow('Date:', dateStr);
+      drawRow('Time Slot:', appt.timeSlot);
+      drawRow('Purpose(s):', appt.purpose);
+
+      // Footer
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Present this QR ticket at the Door Kiosk upon arrival.', width / 2, 805);
+
+      const pngUrl = canvas.toDataURL('image/png');
+      const link = document.createElement('a');
+      link.href = pngUrl;
+      link.download = `UA-Finance-Ticket-${refNo}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch {
+      const link = document.createElement('a');
+      link.href = data.dataUrl;
+      link.download = `UA-Finance-QR-${refNo}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
   };
 
   const handlePrint = () => {
@@ -123,6 +220,13 @@ export default function QRModal({ appointmentId, onClose }: QRModalProps) {
                 {/* Details Breakdown */}
                 <div className="mt-4 pt-4 border-t border-slate-200 text-left space-y-2 text-xs">
                   <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Reference No.</span>
+                    <span className="font-mono font-bold text-ua-blue">
+                      {data.appointment.referenceNumber || getDisplayReferenceNumber(data.appointment)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between">
                     <span className="text-slate-500 flex items-center gap-1.5">
                       <User className="w-3.5 h-3.5 text-slate-400" /> Student/Visitor
                     </span>
@@ -164,9 +268,9 @@ export default function QRModal({ appointmentId, onClose }: QRModalProps) {
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500">Purpose</span>
-                    <span className="font-semibold text-ua-blue text-right max-w-[200px] truncate">
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="text-slate-500 shrink-0">Purpose</span>
+                    <span className="font-semibold text-ua-blue text-right break-words">
                       {data.appointment.purpose}
                     </span>
                   </div>
@@ -236,7 +340,7 @@ export default function QRModal({ appointmentId, onClose }: QRModalProps) {
                   className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 bg-ua-blue hover:bg-ua-blue-light text-white text-xs font-bold rounded-xl shadow-sm transition cursor-pointer min-h-[44px]"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Download QR</span>
+                  <span>Save QR Ticket</span>
                 </button>
 
                 <button

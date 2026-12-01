@@ -15,7 +15,7 @@ import {
   ChevronLeft,
   Shield,
 } from 'lucide-react';
-import { FINANCE_PURPOSES, TIME_SLOTS } from '@/lib/constants';
+import { FINANCE_PURPOSES, TIME_SLOTS, getDisplayReferenceNumber } from '@/lib/constants';
 import QRModal from '@/components/QRModal';
 
 export default function BookAppointmentPage() {
@@ -33,9 +33,12 @@ export default function BookAppointmentPage() {
   const [timeSlot, setTimeSlot] = useState(TIME_SLOTS[2]); // 09:00 AM - 09:30 AM
 
   // Slot Capacity Tracking
-  const [slotCapacities, setSlotCapacities] = useState<Record<string, { bookedCount: number; maxCapacity: number; availableSlots: number; isFull: boolean }>>({});
+  const [slotList, setSlotList] = useState<Array<{ slot: string; bookedCount: number; maxCapacity: number; availableSlots: number; isFull: boolean; isClosed?: boolean; reason?: string | null }>>([]);
+  const [isDateClosed, setIsDateClosed] = useState(false);
+  const [closedReason, setClosedReason] = useState<string | null>(null);
   const [loadingSlots, setLoadingSlots] = useState(false);
 
+  const [showReviewModal, setShowReviewModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdAppointment, setCreatedAppointment] = useState<any>(null);
@@ -50,16 +53,13 @@ export default function BookAppointmentPage() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data && data.slots) {
-          const map: Record<string, any> = {};
-          data.slots.forEach((s: any) => {
-            map[s.slot] = s;
-          });
-          setSlotCapacities(map);
+          setSlotList(data.slots);
+          setIsDateClosed(Boolean(data.isDateClosed));
+          setClosedReason(data.closedReason || null);
 
-          // If currently selected slot is full, choose the first available slot
-          const current = map[timeSlot];
-          if (current?.isFull) {
-            const firstAvailable = data.slots.find((s: any) => !s.isFull);
+          const current = data.slots.find((s: any) => s.slot === timeSlot);
+          if (!current || current.isFull || current.isClosed) {
+            const firstAvailable = data.slots.find((s: any) => !s.isFull && !s.isClosed);
             if (firstAvailable) {
               setTimeSlot(firstAvailable.slot);
             }
@@ -94,7 +94,7 @@ export default function BookAppointmentPage() {
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleOpenReview = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -109,6 +109,27 @@ export default function BookAppointmentPage() {
       return;
     }
 
+    if (isDateClosed) {
+      setError(
+        closedReason
+          ? `The Finance Office is closed on this date (${closedReason}). Please choose another date.`
+          : 'The Finance Office is closed on the selected date. Please choose another date.'
+      );
+      return;
+    }
+
+    const selectedInfo = slotList.find((s) => s.slot === timeSlot);
+    if (!selectedInfo || selectedInfo.isFull || selectedInfo.isClosed) {
+      setError('Please select an available time slot.');
+      return;
+    }
+
+    setShowReviewModal(true);
+  };
+
+  const handleConfirmSubmit = async () => {
+    setError(null);
+    const isOthersSelected = selectedPurposes.includes('Others');
     setSubmitting(true);
 
     try {
@@ -126,8 +147,10 @@ export default function BookAppointmentPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to schedule appointment');
 
+      setShowReviewModal(false);
       setCreatedAppointment(data.appointment);
     } catch (err: any) {
+      setShowReviewModal(false);
       setError(err.message);
     } finally {
       setSubmitting(false);
@@ -180,6 +203,12 @@ export default function BookAppointmentPage() {
 
             {/* Appointment Summary Box */}
             <div className="bg-slate-50 rounded-xl p-5 text-left border border-slate-200 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500 font-medium">Reference No.:</span>
+                <span className="font-mono font-bold text-ua-blue">
+                  {getDisplayReferenceNumber(createdAppointment)}
+                </span>
+              </div>
               <div className="flex justify-between">
                 <span className="text-slate-500 font-medium">Student Name:</span>
                 <span className="font-heading font-bold text-slate-900">
@@ -281,7 +310,7 @@ export default function BookAppointmentPage() {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-8">
+            <form onSubmit={handleOpenReview} className="p-6 sm:p-8 space-y-8">
               {/* Step 1: Purpose Selection */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -366,46 +395,72 @@ export default function BookAppointmentPage() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                  {TIME_SLOTS.map((slot) => {
-                    const info = slotCapacities[slot];
-                    const isFull = info?.isFull;
-                    const available = info?.availableSlots ?? 10;
-                    const max = info?.maxCapacity ?? 10;
+                {isDateClosed ? (
+                  <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>
+                      The Finance Office is closed on this date
+                      {closedReason ? ` (${closedReason})` : ''}. Please select another date.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    {(slotList.length > 0
+                      ? slotList
+                      : TIME_SLOTS.map((slot) => ({
+                          slot,
+                          bookedCount: 0,
+                          maxCapacity: 10,
+                          availableSlots: 10,
+                          isFull: false,
+                          isClosed: false,
+                        }))
+                    ).map((info) => {
+                      const slot = info.slot;
+                      const isUnavailable = info.isFull || info.isClosed;
+                      const available = info.availableSlots ?? 10;
+                      const max = info.maxCapacity ?? 10;
 
-                    return (
-                      <button
-                        key={slot}
-                        type="button"
-                        disabled={isFull}
-                        onClick={() => setTimeSlot(slot)}
-                        className={`min-h-[56px] py-2.5 px-3 rounded-xl border text-xs font-heading font-bold text-center transition flex flex-col items-center justify-center gap-1 ${
-                          isFull
-                            ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-60'
-                            : timeSlot === slot
-                            ? 'bg-ua-blue text-white border-ua-blue shadow-md ring-2 ring-ua-blue/30 cursor-pointer'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 cursor-pointer'
-                        }`}
-                      >
-                        <span className="text-[12px]">{slot}</span>
-                        {/* Availability Pill */}
-                        <span
-                          className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
-                            isFull
-                              ? 'bg-rose-100 text-rose-700 font-bold'
+                      return (
+                        <button
+                          key={slot}
+                          type="button"
+                          disabled={isUnavailable}
+                          onClick={() => setTimeSlot(slot)}
+                          className={`min-h-[56px] py-2.5 px-3 rounded-xl border text-xs font-heading font-bold text-center transition flex flex-col items-center justify-center gap-1 ${
+                            isUnavailable
+                              ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-60'
                               : timeSlot === slot
-                              ? 'bg-blue-900/60 text-ua-gold-light'
-                              : available <= 3
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-emerald-50 text-emerald-700'
+                              ? 'bg-ua-blue text-white border-ua-blue shadow-md ring-2 ring-ua-blue/30 cursor-pointer'
+                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 cursor-pointer'
                           }`}
                         >
-                          {isFull ? 'Full (0 left)' : `${available}/${max} slots left`}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                          <span className="text-[12px]">{slot}</span>
+                          {/* Availability Pill */}
+                          <span
+                            className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
+                              info.isClosed
+                                ? 'bg-slate-200 text-slate-600 font-bold'
+                                : info.isFull
+                                ? 'bg-rose-100 text-rose-700 font-bold'
+                                : timeSlot === slot
+                                ? 'bg-blue-900/60 text-ua-gold-light'
+                                : available <= 3
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {info.isClosed
+                              ? 'Closed'
+                              : info.isFull
+                              ? 'Full (0 left)'
+                              : `${available}/${max} slots left`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Submit CTA */}
@@ -424,12 +479,96 @@ export default function BookAppointmentPage() {
                   ) : (
                     <>
                       <QrCode className="w-4 h-4" />
-                      <span>Confirm & Generate QR Ticket</span>
+                      <span>Review &amp; Confirm Booking</span>
                     </>
                   )}
                 </button>
               </div>
             </form>
+          </div>
+        )}
+
+        {/* Review Appointment Summary Modal */}
+        {showReviewModal && (
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4 border border-slate-200 animate-slide-up">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <h3 className="font-heading font-bold text-base text-slate-900">
+                  Review Appointment Summary
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowReviewModal(false)}
+                  className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-2.5 text-xs">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Visitor:</span>
+                  <span className="font-bold text-slate-900 text-right">
+                    {user?.firstName} {user?.lastName}
+                  </span>
+                </div>
+                {user?.studentId && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Student ID:</span>
+                    <span className="font-semibold text-slate-800">{user.studentId}</span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Date:</span>
+                  <span className="font-bold text-ua-blue">
+                    {new Date(appointmentDate).toLocaleDateString('en-US', {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Time Slot:</span>
+                  <span className="font-bold text-slate-900">{timeSlot}</span>
+                </div>
+                <div className="flex justify-between items-start gap-2 pt-1 border-t border-slate-200">
+                  <span className="text-slate-500 shrink-0">Purpose(s):</span>
+                  <span className="font-semibold text-slate-800 text-right break-words">
+                    {selectedPurposes
+                      .map((p) => (p === 'Others' ? customPurpose.trim() : p))
+                      .filter(Boolean)
+                      .join(', ')}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowReviewModal(false)}
+                  className="min-h-[44px] flex-1 py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-heading font-bold text-xs rounded-xl transition cursor-pointer"
+                >
+                  Edit Details
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleConfirmSubmit}
+                  className="min-h-[44px] flex-1 py-2.5 px-3 bg-ua-blue hover:bg-ua-blue-light disabled:opacity-50 text-white font-heading font-bold text-xs rounded-xl shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {submitting ? (
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Confirm Booking</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>

@@ -1,4 +1,4 @@
-export type UserRole = 'STUDENT' | 'PARENT' | 'STAFF' | 'ADMIN' | 'KIOSK';
+export type UserRole = 'STUDENT' | 'PARENT' | 'STAFF' | 'CASHIER' | 'ADMIN' | 'KIOSK';
 
 export type AppointmentStatus =
   | 'PENDING'
@@ -7,7 +7,10 @@ export type AppointmentStatus =
   | 'SERVING'
   | 'COMPLETED'
   | 'CANCELLED'
-  | 'MISSED';
+  | 'MISSED'
+  | 'EXPIRED';
+
+export type PaymentStatus = 'PAID' | 'PARTIAL' | 'UNPAID' | 'FOR_FOLLOW_UP';
 
 export interface UserSession {
   id: string;
@@ -20,6 +23,7 @@ export interface UserSession {
 
 export interface AppointmentWithUser {
   id: string;
+  referenceNumber?: string | null;
   userId: string;
   purpose: string;
   appointmentDate: string | Date;
@@ -29,6 +33,9 @@ export interface AppointmentWithUser {
   queueNumber?: number | null;
   counterName?: string | null;
   remarks?: string | null;
+  paymentStatus?: PaymentStatus | string | null;
+  staffRemarks?: string | null;
+  reminderSent?: boolean;
   checkInTime?: string | Date | null;
   servedTime?: string | Date | null;
   completedTime?: string | Date | null;

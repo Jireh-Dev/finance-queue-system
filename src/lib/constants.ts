@@ -38,3 +38,14 @@ export const SERVICE_COUNTERS = [
 // Maximum allowed student bookings per 30-minute time slot
 export const MAX_SLOT_CAPACITY = 10;
 
+export const PAYMENT_STATUSES = [
+  { value: 'PAID', label: 'Paid (Full)' },
+  { value: 'PARTIAL', label: 'Partial Payment' },
+  { value: 'UNPAID', label: 'Unpaid / No Payment' },
+  { value: 'FOR_FOLLOW_UP', label: 'For Follow-Up' },
+] as const;
+
+export function getDisplayReferenceNumber(appt: { id: string; referenceNumber?: string | null }) {
+  return appt.referenceNumber || `UA-${appt.id.slice(-8).toUpperCase()}`;
+}
+

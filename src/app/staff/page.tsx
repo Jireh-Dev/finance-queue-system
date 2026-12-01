@@ -24,15 +24,24 @@ import {
   Search,
   Wifi,
   WifiOff,
+  Calendar,
+  Receipt,
+  ClipboardList,
+  LayoutDashboard,
 } from 'lucide-react';
 import StatusBadge from '@/components/StatusBadge';
-import { SERVICE_COUNTERS } from '@/lib/constants';
+import { SERVICE_COUNTERS, PAYMENT_STATUSES } from '@/lib/constants';
+import AppointmentManagementTab from '@/components/staff/AppointmentManagementTab';
+import ScheduleManagementTab from '@/components/staff/ScheduleManagementTab';
+import PaymentRecordsTab from '@/components/staff/PaymentRecordsTab';
 
 export default function StaffQueueConsole() {
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
   const [selectedCounter, setSelectedCounter] = useState(SERVICE_COUNTERS[0]);
+  const [activeTab, setActiveTab] = useState<'QUEUE' | 'APPOINTMENTS' | 'SCHEDULE' | 'PAYMENTS'>('QUEUE');
   const [queueData, setQueueData] = useState<any>(null);
+  const [cancelledMissedCount, setCancelledMissedCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
   // Scanner & Token states
@@ -47,9 +56,10 @@ export default function StaffQueueConsole() {
   const [audioFeedback, setAudioFeedback] = useState(true);
   const lastScannedTokenRef = useRef<{ token: string; time: number } | null>(null);
 
-  // Completion / Action remarks
+  // Completion / Action remarks & payment status
   const [activeActionAppt, setActiveActionAppt] = useState<any>(null);
   const [actionRemarks, setActionRemarks] = useState('');
+  const [actionPaymentStatus, setActionPaymentStatus] = useState<'PAID' | 'PARTIAL' | 'UNPAID' | 'FOR_FOLLOW_UP'>('PAID');
   const [submittingAction, setSubmittingAction] = useState(false);
 
   // Network connection state & backoff retry
@@ -267,7 +277,7 @@ export default function StaffQueueConsole() {
       }
 
       const userData = await userRes.json();
-      if (userData.user.role !== 'STAFF' && userData.user.role !== 'ADMIN') {
+      if (userData.user.role !== 'STAFF' && userData.user.role !== 'CASHIER' && userData.user.role !== 'ADMIN') {
         router.push('/dashboard');
         return;
       }
@@ -277,6 +287,18 @@ export default function StaffQueueConsole() {
         const q = await queueRes.json();
         setQueueData(q);
       }
+
+      fetch('/api/appointments', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.appointments) {
+            const cm = d.appointments.filter(
+              (a: any) => a.status === 'CANCELLED' || a.status === 'MISSED'
+            ).length;
+            setCancelledMissedCount(cm);
+          }
+        })
+        .catch(() => {});
     } catch (e) {
       console.error(e);
     } finally {
@@ -303,7 +325,7 @@ export default function StaffQueueConsole() {
         }
 
         const userData = await userRes.json();
-        if (userData.user.role !== 'STAFF' && userData.user.role !== 'ADMIN') {
+        if (userData.user.role !== 'STAFF' && userData.user.role !== 'CASHIER' && userData.user.role !== 'ADMIN') {
           if (isMounted) router.push('/dashboard');
           return;
         }
@@ -562,7 +584,8 @@ export default function StaffQueueConsole() {
   const handleAdvanceStatus = async (
     apptId: string,
     action: 'START_SERVING' | 'COMPLETE' | 'MARK_MISSED',
-    remarks?: string
+    remarks?: string,
+    paymentStatus?: string
   ) => {
     setSubmittingAction(true);
     try {
@@ -574,6 +597,12 @@ export default function StaffQueueConsole() {
           action,
           counterName: selectedCounter,
           remarks: remarks || actionRemarks || null,
+          ...(action === 'COMPLETE'
+            ? {
+                paymentStatus: paymentStatus || actionPaymentStatus,
+                staffRemarks: remarks || actionRemarks || null,
+              }
+            : {}),
         }),
       });
 
@@ -583,6 +612,7 @@ export default function StaffQueueConsole() {
       } else {
         setActiveActionAppt(null);
         setActionRemarks('');
+        setActionPaymentStatus('PAID');
         await fetchQueue();
         focusScannerInput();
       }
@@ -724,7 +754,111 @@ export default function StaffQueueConsole() {
           </div>
         </div>
 
-        {/* Real-Time Queue Monitor */}
+        {/* Staff Navigation Tabs */}
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab('QUEUE')}
+            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-heading font-bold transition flex items-center gap-2 cursor-pointer ${
+              activeTab === 'QUEUE'
+                ? 'bg-ua-blue text-white shadow-sm'
+                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <LayoutDashboard className="w-4 h-4" />
+            <span>Dashboard &amp; Live Queue</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('APPOINTMENTS')}
+            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-heading font-bold transition flex items-center gap-2 cursor-pointer ${
+              activeTab === 'APPOINTMENTS'
+                ? 'bg-ua-blue text-white shadow-sm'
+                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <ClipboardList className="w-4 h-4" />
+            <span>Appointment Management</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('SCHEDULE')}
+            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-heading font-bold transition flex items-center gap-2 cursor-pointer ${
+              activeTab === 'SCHEDULE'
+                ? 'bg-ua-blue text-white shadow-sm'
+                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <Calendar className="w-4 h-4" />
+            <span>Schedule Management</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('PAYMENTS')}
+            className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-heading font-bold transition flex items-center gap-2 cursor-pointer ${
+              activeTab === 'PAYMENTS'
+                ? 'bg-ua-blue text-white shadow-sm'
+                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <Receipt className="w-4 h-4" />
+            <span>Payment Visit Records</span>
+          </button>
+        </div>
+
+        {activeTab === 'APPOINTMENTS' && <AppointmentManagementTab />}
+        {activeTab === 'SCHEDULE' && <ScheduleManagementTab />}
+        {activeTab === 'PAYMENTS' && <PaymentRecordsTab />}
+
+        {activeTab === 'QUEUE' && (
+          <>
+            {/* Real-Time Staff Dashboard Summary Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                <div className="text-[11px] font-heading font-bold text-slate-500 uppercase tracking-wider">
+                  Upcoming Today
+                </div>
+                <div className="font-heading text-2xl font-black text-ua-blue mt-1">
+                  {upcomingToday.length}
+                </div>
+                <div className="text-[11px] text-slate-500">Confirmed arrivals pending</div>
+              </div>
+
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                <div className="text-[11px] font-heading font-bold text-slate-500 uppercase tracking-wider">
+                  Waiting Visitors
+                </div>
+                <div className="font-heading text-2xl font-black text-amber-600 mt-1">
+                  {waitingQueue.length}
+                </div>
+                <div className="text-[11px] text-slate-500">Checked-in &amp; in line</div>
+              </div>
+
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                <div className="text-[11px] font-heading font-bold text-slate-500 uppercase tracking-wider">
+                  Completed Today
+                </div>
+                <div className="font-heading text-2xl font-black text-emerald-600 mt-1">
+                  {queueData?.completedTodayCount ?? 0}
+                </div>
+                <div className="text-[11px] text-slate-500">Transactions served</div>
+              </div>
+
+              <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                <div className="text-[11px] font-heading font-bold text-slate-500 uppercase tracking-wider">
+                  Cancelled &amp; Missed
+                </div>
+                <div className="font-heading text-2xl font-black text-rose-600 mt-1">
+                  {cancelledMissedCount}
+                </div>
+                <div className="text-[11px] text-slate-500">Total recorded</div>
+              </div>
+            </div>
+
+            {/* Real-Time Queue Monitor */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Active Serving at Windows (6 cols) */}
           <section className="lg:col-span-6 bg-white rounded-2xl p-6 border border-slate-200 shadow-card space-y-5">
@@ -848,6 +982,8 @@ export default function StaffQueueConsole() {
             )}
           </section>
         </div>
+          </>
+        )}
 
         {/* Completion Modal / Remarks Drawer */}
         {activeActionAppt && (
@@ -883,7 +1019,24 @@ export default function StaffQueueConsole() {
 
               <div>
                 <label className="block text-xs font-heading font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Cashier Remarks / Official Receipt Number
+                  Final Payment / Transaction Status
+                </label>
+                <select
+                  value={actionPaymentStatus}
+                  onChange={(e) => setActionPaymentStatus(e.target.value as any)}
+                  className="min-h-[40px] w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white font-semibold focus:ring-2 focus:ring-ua-blue"
+                >
+                  {PAYMENT_STATUSES.map((ps) => (
+                    <option key={ps.value} value={ps.value}>
+                      {ps.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-heading font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Staff Remarks / Official Receipt Number
                 </label>
                 <textarea
                   rows={3}
@@ -909,7 +1062,7 @@ export default function StaffQueueConsole() {
                   type="button"
                   disabled={submittingAction}
                   onClick={() =>
-                    handleAdvanceStatus(activeActionAppt.id, 'COMPLETE', actionRemarks)
+                    handleAdvanceStatus(activeActionAppt.id, 'COMPLETE', actionRemarks, actionPaymentStatus)
                   }
                   className="min-h-[44px] flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-heading font-bold text-xs rounded-xl shadow transition cursor-pointer"
                 >

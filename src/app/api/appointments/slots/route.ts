@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import prisma from '@/lib/db';
-import { TIME_SLOTS, MAX_SLOT_CAPACITY } from '@/lib/constants';
-import { getPHTDayRange } from '@/lib/date-utils';
+import { MAX_SLOT_CAPACITY } from '@/lib/constants';
+import { getDateSlotAvailability } from '@/lib/schedule';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,53 +18,17 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid date format' }, { status: 400 });
     }
 
-    const { startOfDay, endOfDay } = getPHTDayRange(selectedDate);
-
-    // Fetch all active appointments on the given date (excluding CANCELLED)
-    const activeAppointments = await prisma.appointment.findMany({
-      where: {
-        appointmentDate: {
-          gte: startOfDay,
-          lt: endOfDay,
-        },
-        status: {
-          not: 'CANCELLED',
-        },
-      },
-      select: {
-        timeSlot: true,
-      },
-    });
-
-    // Count bookings per slot
-    const slotCounts: Record<string, number> = {};
-    activeAppointments.forEach((appt) => {
-      slotCounts[appt.timeSlot] = (slotCounts[appt.timeSlot] || 0) + 1;
-    });
-
-    // Build capacity map without revealing student names or PII
-    const slots = TIME_SLOTS.map((slot) => {
-      const bookedCount = slotCounts[slot] || 0;
-      const available = Math.max(0, MAX_SLOT_CAPACITY - bookedCount);
-      const isFull = bookedCount >= MAX_SLOT_CAPACITY;
-
-      return {
-        slot,
-        bookedCount,
-        maxCapacity: MAX_SLOT_CAPACITY,
-        availableSlots: available,
-        isFull,
-      };
-    });
+    const availability = await getDateSlotAvailability(dateStr);
 
     return NextResponse.json({
       date: dateStr,
       maxCapacity: MAX_SLOT_CAPACITY,
-      slots,
+      isDateClosed: availability.isDateClosed,
+      closedReason: availability.closedReason,
+      slots: availability.slots,
     });
   } catch (error) {
     console.error('[Slot Capacity Error]:', error);
     return NextResponse.json({ error: 'Failed to retrieve slot availability' }, { status: 500 });
   }
 }
-

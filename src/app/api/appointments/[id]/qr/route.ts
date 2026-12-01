@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import QRCode from 'qrcode';
 import { getSession } from '@/lib/auth';
+import { getDisplayReferenceNumber } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -59,6 +60,7 @@ export async function GET(
       qrToken: appointment.qrToken,
       appointment: {
         id: appointment.id,
+        referenceNumber: getDisplayReferenceNumber(appointment),
         purpose: appointment.purpose,
         appointmentDate: appointment.appointmentDate,
         timeSlot: appointment.timeSlot,

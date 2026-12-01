@@ -6,8 +6,10 @@ import { createAuditLog } from '@/lib/audit';
 import { createAppointmentSchema, formatZodError } from '@/lib/validations';
 import { broadcastQueueUpdate } from '@/lib/events';
 import { sendQueueNotification } from '@/lib/notifications';
-import { MAX_SLOT_CAPACITY } from '@/lib/constants';
-import { getPHTDayRange } from '@/lib/date-utils';
+import { MAX_SLOT_CAPACITY, getDisplayReferenceNumber } from '@/lib/constants';
+import { getPHTDayRange, getPHTSlotWindow } from '@/lib/date-utils';
+import { getDateSlotAvailability, formatPHTDateKey } from '@/lib/schedule';
+import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +24,17 @@ export async function GET(req: NextRequest) {
     const status = searchParams.get('status');
     const date = searchParams.get('date');
     const query = searchParams.get('q');
+
+    // Automatically mark past-due CONFIRMED appointments as EXPIRED
+    await prisma.appointment
+      .updateMany({
+        where: {
+          status: 'CONFIRMED',
+          expiresAt: { lt: new Date() },
+        },
+        data: { status: 'EXPIRED' },
+      })
+      .catch((err) => console.warn('Auto-expire check failed:', err));
 
     const where: any = {};
 
@@ -47,10 +60,12 @@ export async function GET(req: NextRequest) {
 
     if (query) {
       where.OR = [
-        { purpose: { contains: query } },
-        { user: { firstName: { contains: query } } },
-        { user: { lastName: { contains: query } } },
-        { user: { studentId: { contains: query } } },
+        { referenceNumber: { contains: query, mode: 'insensitive' } },
+        { id: { contains: query, mode: 'insensitive' } },
+        { purpose: { contains: query, mode: 'insensitive' } },
+        { user: { firstName: { contains: query, mode: 'insensitive' } } },
+        { user: { lastName: { contains: query, mode: 'insensitive' } } },
+        { user: { studentId: { contains: query, mode: 'insensitive' } } },
       ];
     }
 
@@ -120,7 +135,32 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Capacity Check: Ensure selected time slot has not reached MAX_SLOT_CAPACITY
+    // Dynamic Schedule & Capacity Check
+    const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(appointmentDate)
+      ? appointmentDate
+      : formatPHTDateKey(apptDate);
+    const availability = await getDateSlotAvailability(dateKey);
+
+    if (availability.isDateClosed) {
+      return NextResponse.json(
+        {
+          error: availability.closedReason
+            ? `The Finance Office is closed on this date (${availability.closedReason}).`
+            : 'The Finance Office is closed on the selected date. Please choose another date.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const slotInfo = availability.slots.find((s) => s.slot === timeSlot);
+    if (slotInfo?.isClosed) {
+      return NextResponse.json(
+        { error: `The time slot "${timeSlot}" is currently closed/unavailable.` },
+        { status: 400 }
+      );
+    }
+
+    const effectiveCapacity = slotInfo?.maxCapacity ?? MAX_SLOT_CAPACITY;
     const { startOfDay: targetStartOfDay, endOfDay: targetEndOfDay } = getPHTDayRange(apptDate);
 
     const existingCount = await prisma.appointment.count({
@@ -131,28 +171,32 @@ export async function POST(req: NextRequest) {
         },
         timeSlot,
         status: {
-          not: 'CANCELLED',
+          notIn: ['CANCELLED', 'EXPIRED'],
         },
       },
     });
 
-    if (existingCount >= MAX_SLOT_CAPACITY) {
+    if (existingCount >= effectiveCapacity) {
       return NextResponse.json(
         {
-          error: `The time slot "${timeSlot}" is already fully booked (${MAX_SLOT_CAPACITY}/${MAX_SLOT_CAPACITY}). Please choose another slot.`,
+          error: `The time slot "${timeSlot}" is already fully booked (${effectiveCapacity}/${effectiveCapacity}). Please choose another slot.`,
         },
         { status: 409 }
       );
     }
 
-    // Generate secure CSPRNG token
+    // Generate secure CSPRNG token and unique Reference Number
     const qrToken = generateCSPRNGToken();
-    // Expiration: End of appointment day (or 24 hours after booking, whichever is later)
-    const appointmentEnd = new Date(apptDate.getFullYear(), apptDate.getMonth(), apptDate.getDate(), 23, 59, 59, 999);
-    const expiresAt = appointmentEnd > new Date() ? appointmentEnd : new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const referenceNumber = `UA-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const slotWindow = getPHTSlotWindow(apptDate, timeSlot);
+    const appointmentEnd =
+      slotWindow?.endTime ||
+      new Date(apptDate.getFullYear(), apptDate.getMonth(), apptDate.getDate(), 23, 59, 59, 999);
+    const expiresAt = appointmentEnd;
 
     const appointment = await prisma.appointment.create({
       data: {
+        referenceNumber,
         userId: session.id,
         purpose: formattedPurpose,
         appointmentDate: apptDate,
@@ -213,8 +257,11 @@ export async function POST(req: NextRequest) {
     sendQueueNotification({
       to: appointment.user.email,
       recipientName: `${appointment.user.firstName} ${appointment.user.lastName}`,
+      userId: appointment.userId,
+      appointmentId: appointment.id,
       type: 'BOOKING_CONFIRMATION',
       details: {
+        referenceNumber: getDisplayReferenceNumber(appointment),
         purpose: appointment.purpose,
         appointmentDate: new Date(appointment.appointmentDate).toLocaleDateString(),
         timeSlot: appointment.timeSlot,

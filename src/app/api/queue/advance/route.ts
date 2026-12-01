@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   try {
     const session = await getSession();
-    if (!session || (session.role !== 'STAFF' && session.role !== 'ADMIN')) {
+    if (!session || (session.role !== 'STAFF' && session.role !== 'CASHIER' && session.role !== 'ADMIN')) {
       return NextResponse.json(
         { error: 'Unauthorized: Staff or Admin role required' },
         { status: 403 }
@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(formatZodError(validation.error), { status: 400 });
     }
 
-    const { action, appointmentId, counterName, remarks } = validation.data;
+    const { action, appointmentId, counterName, remarks, paymentStatus, staffRemarks } = validation.data;
     const ipAddress = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
 
     if (action === 'CALL_NEXT') {
@@ -90,6 +90,8 @@ export async function POST(req: NextRequest) {
       sendQueueNotification({
         to: updated.user.email,
         recipientName: `${updated.user.firstName} ${updated.user.lastName}`,
+        userId: updated.userId,
+        appointmentId: updated.id,
         type: 'QUEUE_CALLED',
         details: {
           queueNumber: updated.queueNumber,
@@ -136,7 +138,9 @@ export async function POST(req: NextRequest) {
       updatedStatus = 'COMPLETED';
       updateData.status = 'COMPLETED';
       updateData.completedTime = new Date();
-      if (remarks) updateData.remarks = remarks;
+      if (paymentStatus) updateData.paymentStatus = paymentStatus;
+      if (staffRemarks !== undefined) updateData.staffRemarks = staffRemarks;
+      if (remarks || staffRemarks) updateData.remarks = remarks || staffRemarks;
     } else if (action === 'MARK_MISSED') {
       updatedStatus = 'MISSED';
       updateData.status = 'MISSED';
@@ -180,6 +184,8 @@ export async function POST(req: NextRequest) {
       sendQueueNotification({
         to: updated.user.email,
         recipientName: `${updated.user.firstName} ${updated.user.lastName}`,
+        userId: updated.userId,
+        appointmentId: updated.id,
         type: 'QUEUE_CALLED',
         details: {
           queueNumber: updated.queueNumber,
@@ -191,6 +197,8 @@ export async function POST(req: NextRequest) {
       sendQueueNotification({
         to: updated.user.email,
         recipientName: `${updated.user.firstName} ${updated.user.lastName}`,
+        userId: updated.userId,
+        appointmentId: updated.id,
         type: 'APPOINTMENT_COMPLETED',
         details: {
           queueNumber: updated.queueNumber,

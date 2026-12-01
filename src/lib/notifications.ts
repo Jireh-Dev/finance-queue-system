@@ -1,10 +1,20 @@
 import nodemailer, { Transporter } from 'nodemailer';
+import prisma from '@/lib/db';
 
 interface SendNotificationOptions {
   to: string;
   recipientName: string;
-  type: 'BOOKING_CONFIRMATION' | 'QUEUE_CALLED' | 'APPOINTMENT_COMPLETED' | 'APPOINTMENT_CANCELLED' | 'SCHEDULE_UPDATED';
+  userId?: string;
+  appointmentId?: string;
+  type:
+    | 'BOOKING_CONFIRMATION'
+    | 'QUEUE_CALLED'
+    | 'APPOINTMENT_COMPLETED'
+    | 'APPOINTMENT_CANCELLED'
+    | 'SCHEDULE_UPDATED'
+    | 'APPOINTMENT_REMINDER';
   details: {
+    referenceNumber?: string | null;
     purpose?: string;
     appointmentDate?: string;
     timeSlot?: string;
@@ -55,16 +65,22 @@ async function getTransporter(): Promise<Transporter | null> {
 export async function sendQueueNotification({
   to,
   recipientName,
+  userId,
+  appointmentId,
   type,
   details,
 }: SendNotificationOptions) {
   try {
     let subject = '';
     let bodyHtml = '';
+    let inAppTitle = '';
+    let inAppMessage = '';
 
     switch (type) {
       case 'BOOKING_CONFIRMATION':
         subject = `[UA Finance] Appointment Confirmation - ${details.purpose}`;
+        inAppTitle = 'Appointment Confirmed';
+        inAppMessage = `Your appointment (${details.referenceNumber || 'Confirmed'}) for ${details.purpose || 'Finance Service'} is scheduled on ${details.appointmentDate || ''} (${details.timeSlot || ''}).`;
         bodyHtml = `
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
             <div style="text-align: center; margin-bottom: 20px;">
@@ -89,6 +105,8 @@ export async function sendQueueNotification({
 
       case 'QUEUE_CALLED':
         subject = `[UA Finance Alert] NOW SERVING: Queue #${details.queueNumber} at ${details.counterName || 'Cashier Counter'}`;
+        inAppTitle = `Now Serving: Queue #${details.queueNumber}`;
+        inAppMessage = `Your turn has arrived! Please proceed to ${details.counterName || 'Cashier Window'}.`;
         bodyHtml = `
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 2px solid #EAA023; border-radius: 8px;">
             <div style="text-align: center; margin-bottom: 16px;">
@@ -106,6 +124,8 @@ export async function sendQueueNotification({
 
       case 'APPOINTMENT_CANCELLED':
         subject = `[UA Finance] Appointment Cancelled - ${details.purpose || 'Finance Service'}`;
+        inAppTitle = 'Appointment Cancelled';
+        inAppMessage = `Your appointment on ${details.appointmentDate || ''} (${details.timeSlot || ''}) was cancelled.${details.remarks ? ` Reason: ${details.remarks}` : ''}`;
         bodyHtml = `
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #fee2e2; border-radius: 8px;">
             <div style="text-align: center; margin-bottom: 16px;">
@@ -125,6 +145,8 @@ export async function sendQueueNotification({
 
       case 'SCHEDULE_UPDATED':
         subject = `[UA Finance] Schedule Updated - ${details.purpose || 'Finance Service'}`;
+        inAppTitle = 'Appointment Rescheduled';
+        inAppMessage = `Your appointment has been moved to ${details.appointmentDate || ''} (${details.timeSlot || ''}). A new QR ticket has been generated.`;
         bodyHtml = `
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e7ff; border-radius: 8px;">
             <div style="text-align: center; margin-bottom: 16px;">
@@ -146,6 +168,8 @@ export async function sendQueueNotification({
 
       case 'APPOINTMENT_COMPLETED':
         subject = `[UA Finance] Transaction Completed - Queue #${details.queueNumber || 'Done'}`;
+        inAppTitle = 'Transaction Completed';
+        inAppMessage = `Your transaction at ${details.counterName || 'Finance Window'} is complete.${details.remarks ? ` Notes: ${details.remarks}` : ''}`;
         bodyHtml = `
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
             <h2 style="color: #003876;">University of the Assumption</h2>
@@ -157,9 +181,48 @@ export async function sendQueueNotification({
         `;
         break;
 
+      case 'APPOINTMENT_REMINDER':
+        subject = `[UA Finance Reminder] Upcoming Appointment - ${details.appointmentDate || ''}`;
+        inAppTitle = 'Upcoming Appointment Reminder';
+        inAppMessage = `Reminder: You have a scheduled finance appointment on ${details.appointmentDate || ''} (${details.timeSlot || ''}) for ${details.purpose || 'Finance Service'}.`;
+        bodyHtml = `
+          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #bfdbfe; border-radius: 8px;">
+            <div style="text-align: center; margin-bottom: 16px;">
+              <h2 style="color: #003876; margin: 0;">University of the Assumption</h2>
+              <p style="color: #64748b; font-size: 13px;">Finance & Accounting Office</p>
+            </div>
+            <div style="background-color: #eff6ff; border-left: 4px solid #004B87; padding: 16px; border-radius: 4px;">
+              <h3 style="color: #003876; margin-top: 0;">Appointment Reminder</h3>
+              <p style="margin: 4px 0;">Hello <strong>${recipientName}</strong>,</p>
+              <p style="margin: 4px 0;">This is a friendly reminder of your upcoming finance appointment:</p>
+              <p style="margin: 6px 0;"><strong>Date:</strong> ${details.appointmentDate || 'N/A'}</p>
+              <p style="margin: 6px 0;"><strong>Time Slot:</strong> ${details.timeSlot || 'N/A'}</p>
+              <p style="margin: 6px 0;"><strong>Purpose:</strong> ${details.purpose || 'Finance Service'}</p>
+            </div>
+            <p style="font-size: 13px; color: #475569; margin-top: 16px;">Please arrive within your scheduled time slot and present your QR ticket at the Door Kiosk.</p>
+          </div>
+        `;
+        break;
+
       default:
         subject = `[UA Finance] Notification for ${recipientName}`;
+        inAppTitle = 'Finance Office Update';
+        inAppMessage = `Hello ${recipientName}, you have an update regarding your finance appointment.`;
         bodyHtml = `<p>Hello ${recipientName}, you have an update regarding your finance appointment.</p>`;
+    }
+
+    if (userId) {
+      await prisma.notification
+        .create({
+          data: {
+            userId,
+            appointmentId: appointmentId || null,
+            type,
+            title: inAppTitle,
+            message: inAppMessage,
+          },
+        })
+        .catch((err) => console.warn('Could not persist in-app notification:', err));
     }
 
     const transporter = await getTransporter();

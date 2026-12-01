@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model User {
@@ -21,18 +22,20 @@ model User {
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
 
-  appointments Appointment[]
-  auditLogs    AuditLog[]
+  appointments  Appointment[]
+  auditLogs     AuditLog[]
+  notifications Notification[]
 }
 
 model Appointment {
   id              String    @id @default(cuid())
+  referenceNumber String?   @unique // e.g. "UA-2026-8F4K2A"
   userId          String
   user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   purpose         String    // e.g. "Tuition Fee", "Miscellaneous", "Graduation Fee", "Clearance", "Scholarship Verification"
   appointmentDate DateTime
   timeSlot        String    // e.g. "09:00 AM - 09:30 AM"
-  status          String    @default("CONFIRMED") // PENDING, CONFIRMED, CHECKED_IN, SERVING, COMPLETED, CANCELLED, MISSED
+  status          String    @default("CONFIRMED") // PENDING, CONFIRMED, CHECKED_IN, SERVING, COMPLETED, CANCELLED, MISSED, EXPIRED
   qrToken         String    @unique // CSPRNG 32-byte hex token or signed payload
   isUsed          Boolean   @default(false)
   usedAt          DateTime?
@@ -40,11 +43,49 @@ model Appointment {
   queueNumber     Int?      // Daily queue number e.g. 101, 102
   counterName     String?   // Optional counter name e.g. "Counter 1", "Window 2"
   remarks         String?
+  paymentStatus   String?   // PAID, PARTIAL, UNPAID, FOR_FOLLOW_UP
+  staffRemarks    String?
+  reminderSent    Boolean   @default(false)
   checkInTime     DateTime?
   servedTime      DateTime?
   completedTime   DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
+}
+
+model Notification {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  appointmentId String?
+  type          String   // BOOKING_CONFIRMATION, SCHEDULE_UPDATED, APPOINTMENT_CANCELLED, APPOINTMENT_REMINDER, QUEUE_CALLED, APPOINTMENT_COMPLETED
+  title         String
+  message       String
+  isRead        Boolean  @default(false)
+  createdAt     DateTime @default(now())
+}
+
+model TimeSlotConfig {
+  id          String   @id @default(cuid())
+  slot        String   @unique
+  maxCapacity Int      @default(10)
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model ScheduleOverride {
+  id          String   @id @default(cuid())
+  date        String   // YYYY-MM-DD in PHT
+  timeSlot    String   @default("ALL") // "ALL" for whole-day closure, or specific slot string
+  isClosed    Boolean  @default(true)
+  maxCapacity Int?
+  reason      String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([date, timeSlot])
 }
 
 model AuditLog {

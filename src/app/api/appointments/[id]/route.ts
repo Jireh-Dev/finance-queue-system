@@ -5,6 +5,10 @@ import { createAuditLog } from '@/lib/audit';
 import { updateAppointmentSchema, formatZodError } from '@/lib/validations';
 import { broadcastQueueUpdate } from '@/lib/events';
 import { sendQueueNotification } from '@/lib/notifications';
+import { generateCSPRNGToken } from '@/lib/security';
+import { getPHTDayRange, getPHTSlotWindow } from '@/lib/date-utils';
+import { getDateSlotAvailability, formatPHTDateKey } from '@/lib/schedule';
+import { MAX_SLOT_CAPACITY, getDisplayReferenceNumber } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,7 +76,8 @@ export async function PATCH(
     }
 
     const isOwner = appointment.userId === session.id;
-    const isStaffOrAdmin = session.role === 'STAFF' || session.role === 'ADMIN';
+    const isStaffOrAdmin =
+      session.role === 'STAFF' || session.role === 'CASHIER' || session.role === 'ADMIN';
 
     if (!isOwner && !isStaffOrAdmin) {
       return NextResponse.json({ error: 'Access denied' }, { status: 403 });
@@ -89,7 +94,16 @@ export async function PATCH(
       return NextResponse.json(formatZodError(validation.error), { status: 400 });
     }
 
-    const { action, appointmentDate, timeSlot, remarks, counterName, status } = validation.data;
+    const {
+      action,
+      appointmentDate,
+      timeSlot,
+      remarks,
+      paymentStatus,
+      staffRemarks,
+      counterName,
+      status,
+    } = validation.data;
     const ipAddress = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
 
     const dataToUpdate: any = {};
@@ -120,19 +134,88 @@ export async function PATCH(
           { status: 400 }
         );
       }
-      dataToUpdate.appointmentDate = new Date(appointmentDate);
+      if (!['CONFIRMED', 'PENDING'].includes(appointment.status)) {
+        return NextResponse.json(
+          { error: 'Only upcoming confirmed appointments can be rescheduled' },
+          { status: 400 }
+        );
+      }
+
+      const newApptDate = new Date(appointmentDate);
+      const { startOfDay: startOfToday } = getPHTDayRange();
+      if (newApptDate < startOfToday) {
+        return NextResponse.json(
+          { error: 'Cannot reschedule to a past date' },
+          { status: 400 }
+        );
+      }
+
+      const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(appointmentDate)
+        ? appointmentDate
+        : formatPHTDateKey(newApptDate);
+      const availability = await getDateSlotAvailability(dateKey);
+      if (availability.isDateClosed) {
+        return NextResponse.json(
+          {
+            error: availability.closedReason
+              ? `The Finance Office is closed on this date (${availability.closedReason}).`
+              : 'The Finance Office is closed on the selected date.',
+          },
+          { status: 400 }
+        );
+      }
+
+      const slotInfo = availability.slots.find((s) => s.slot === timeSlot);
+      if (slotInfo?.isClosed) {
+        return NextResponse.json(
+          { error: `The time slot "${timeSlot}" is closed/unavailable.` },
+          { status: 400 }
+        );
+      }
+
+      const effectiveCapacity = slotInfo?.maxCapacity ?? MAX_SLOT_CAPACITY;
+      const { startOfDay: targetStart, endOfDay: targetEnd } = getPHTDayRange(newApptDate);
+      const existingCount = await prisma.appointment.count({
+        where: {
+          id: { not: appointment.id },
+          appointmentDate: { gte: targetStart, lt: targetEnd },
+          timeSlot,
+          status: { notIn: ['CANCELLED', 'EXPIRED'] },
+        },
+      });
+      if (existingCount >= effectiveCapacity) {
+        return NextResponse.json(
+          { error: `The time slot "${timeSlot}" is full (${effectiveCapacity}/${effectiveCapacity}).` },
+          { status: 409 }
+        );
+      }
+
+      // Invalidate old QR code and generate brand-new CSPRNG token
+      const newQrToken = generateCSPRNGToken();
+      const slotWindow = getPHTSlotWindow(newApptDate, timeSlot);
+      const newExpiresAt =
+        slotWindow?.endTime ||
+        new Date(newApptDate.getFullYear(), newApptDate.getMonth(), newApptDate.getDate(), 23, 59, 59, 999);
+
+      dataToUpdate.appointmentDate = newApptDate;
       dataToUpdate.timeSlot = timeSlot;
       dataToUpdate.status = 'CONFIRMED';
+      dataToUpdate.qrToken = newQrToken;
+      dataToUpdate.isUsed = false;
+      dataToUpdate.usedAt = null;
+      dataToUpdate.expiresAt = newExpiresAt;
+      dataToUpdate.reminderSent = false;
       if (remarks) dataToUpdate.remarks = remarks;
 
       await createAuditLog({
         userId: session.id,
-        action: 'STATUS_UPDATED',
+        action: 'QR_REGENERATED',
         details: {
           appointmentId: appointment.id,
           action: 'RESCHEDULE',
           newDate: appointmentDate,
           newSlot: timeSlot,
+          newTokenPrefix: newQrToken.substring(0, 8) + '...',
         },
         ipAddress,
       });
@@ -140,6 +223,8 @@ export async function PATCH(
       if (status) dataToUpdate.status = status;
       if (counterName !== undefined) dataToUpdate.counterName = counterName;
       if (remarks !== undefined) dataToUpdate.remarks = remarks;
+      if (paymentStatus !== undefined) dataToUpdate.paymentStatus = paymentStatus;
+      if (staffRemarks !== undefined) dataToUpdate.staffRemarks = staffRemarks;
 
       await createAuditLog({
         userId: session.id,
@@ -183,8 +268,11 @@ export async function PATCH(
         await sendQueueNotification({
           to: updated.user.email,
           recipientName: `${updated.user.firstName} ${updated.user.lastName}`,
+          userId: updated.userId,
+          appointmentId: updated.id,
           type: 'APPOINTMENT_CANCELLED',
           details: {
+            referenceNumber: getDisplayReferenceNumber(updated),
             purpose: updated.purpose,
             appointmentDate: new Date(updated.appointmentDate).toLocaleDateString('en-US', {
               weekday: 'short',
@@ -200,8 +288,11 @@ export async function PATCH(
         await sendQueueNotification({
           to: updated.user.email,
           recipientName: `${updated.user.firstName} ${updated.user.lastName}`,
+          userId: updated.userId,
+          appointmentId: updated.id,
           type: 'SCHEDULE_UPDATED',
           details: {
+            referenceNumber: getDisplayReferenceNumber(updated),
             purpose: updated.purpose,
             appointmentDate: new Date(updated.appointmentDate).toLocaleDateString('en-US', {
               weekday: 'short',

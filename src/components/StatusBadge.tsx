@@ -69,6 +69,15 @@ export default function StatusBadge({ status, size = 'md' }: StatusBadgeProps) {
           <span>Missed</span>
         </span>
       );
+    case 'EXPIRED':
+      return (
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 ${sizeClasses}`}
+        >
+          <Clock className="w-3.5 h-3.5 text-amber-600" />
+          <span>Expired</span>
+        </span>
+      );
     default:
       return (
         <span

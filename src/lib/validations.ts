@@ -116,6 +116,8 @@ export const updateAppointmentSchema = z.object({
     .optional(),
   timeSlot: z.string().trim().optional(),
   remarks: z.string().trim().max(500).optional().nullable(),
+  paymentStatus: z.enum(['PAID', 'PARTIAL', 'UNPAID', 'FOR_FOLLOW_UP']).optional().nullable(),
+  staffRemarks: z.string().trim().max(500).optional().nullable(),
   counterName: z.string().trim().optional().nullable(),
   status: z
     .enum([
@@ -126,6 +128,7 @@ export const updateAppointmentSchema = z.object({
       'COMPLETED',
       'CANCELLED',
       'MISSED',
+      'EXPIRED',
     ])
     .optional(),
 });
@@ -143,6 +146,8 @@ export const queueAdvanceSchema = z.object({
   appointmentId: z.string().trim().optional(),
   counterName: z.string().trim().optional(),
   remarks: z.string().trim().max(500).optional().nullable(),
+  paymentStatus: z.enum(['PAID', 'PARTIAL', 'UNPAID', 'FOR_FOLLOW_UP']).optional().nullable(),
+  staffRemarks: z.string().trim().max(500).optional().nullable(),
 });
 
 export function formatZodError(error: z.ZodError) {

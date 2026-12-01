@@ -19,10 +19,11 @@ import {
   ArrowRight,
   ShieldCheck,
   ChevronRight,
+  Bell,
 } from 'lucide-react';
 import StatusBadge from '@/components/StatusBadge';
 import QRModal from '@/components/QRModal';
-import { TIME_SLOTS } from '@/lib/constants';
+import { TIME_SLOTS, getDisplayReferenceNumber } from '@/lib/constants';
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -42,13 +43,22 @@ export default function DashboardPage() {
   const [cancelReason, setCancelReason] = useState('');
   const [submittingAction, setSubmittingAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [rescheduleSlots, setRescheduleSlots] = useState<any[]>([]);
+  const [rescheduleDateClosed, setRescheduleDateClosed] = useState(false);
+
+  // History status filter & In-app Notifications
+  const [historyFilter, setHistoryFilter] = useState<'ALL' | 'COMPLETED' | 'CANCELLED' | 'MISSED' | 'EXPIRED'>('ALL');
+  const [notifications, setNotifications] = useState<any[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [showNotifications, setShowNotifications] = useState(false);
 
   const fetchDashboardData = async () => {
     try {
-      const [userRes, apptsRes, queueRes] = await Promise.all([
+      const [userRes, apptsRes, queueRes, notifRes] = await Promise.all([
         fetch('/api/auth/me'),
         fetch('/api/appointments'),
         fetch('/api/queue'),
+        fetch('/api/notifications'),
       ]);
 
       if (!userRes.ok) {
@@ -68,10 +78,45 @@ export default function DashboardPage() {
         const queueData = await queueRes.json();
         setQueueInfo(queueData);
       }
+
+      if (notifRes.ok) {
+        const notifData = await notifRes.json();
+        setNotifications(notifData.notifications || []);
+        setUnreadCount(notifData.unreadCount || 0);
+      }
     } catch (err) {
       console.error('Dashboard data load error:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (actionModal?.type !== 'RESCHEDULE' || !rescheduleDate) return;
+    fetch(`/api/appointments/slots?date=${rescheduleDate}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.slots) {
+          setRescheduleSlots(data.slots);
+          setRescheduleDateClosed(Boolean(data.isDateClosed));
+          const firstAvail = data.slots.find((s: any) => !s.isFull && !s.isClosed);
+          if (firstAvail) setRescheduleSlot(firstAvail.slot);
+        }
+      })
+      .catch(() => {});
+  }, [actionModal, rescheduleDate]);
+
+  const handleMarkAllRead = async () => {
+    try {
+      await fetch('/api/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ markAllRead: true }),
+      });
+      setUnreadCount(0);
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    } catch (e) {
+      console.error(e);
     }
   };
 
@@ -164,8 +209,16 @@ export default function DashboardPage() {
     (a) => a.status === 'CONFIRMED' || a.status === 'CHECKED_IN' || a.status === 'SERVING'
   );
   const pastAppointments = appointments.filter(
-    (a) => a.status === 'COMPLETED' || a.status === 'CANCELLED' || a.status === 'MISSED'
+    (a) =>
+      a.status === 'COMPLETED' ||
+      a.status === 'CANCELLED' ||
+      a.status === 'MISSED' ||
+      a.status === 'EXPIRED'
   );
+  const filteredPastAppointments =
+    historyFilter === 'ALL'
+      ? pastAppointments
+      : pastAppointments.filter((a) => a.status === historyFilter);
 
   return (
     <div className="flex-1 bg-slate-50 py-8 px-4 sm:px-6 lg:px-8">
@@ -186,7 +239,7 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 relative">
             <Link
               href="/book"
               className="min-h-[44px] px-5 py-2.5 bg-ua-gold hover:bg-ua-gold-light text-slate-900 hover:text-black font-heading font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
@@ -195,6 +248,20 @@ export default function DashboardPage() {
               <span>Book Appointment</span>
             </Link>
             <button
+              type="button"
+              onClick={() => setShowNotifications(!showNotifications)}
+              className="relative min-h-[44px] min-w-[44px] p-2.5 bg-blue-900/60 hover:bg-blue-800 text-blue-200 hover:text-white rounded-xl border border-blue-400/30 transition cursor-pointer flex items-center justify-center"
+              title="Notifications"
+              aria-label="Notifications"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 px-1.5 py-0.5 text-[10px] font-black rounded-full bg-ua-red text-white shadow">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+            <button
               onClick={fetchDashboardData}
               className="min-h-[44px] min-w-[44px] p-2.5 bg-blue-900/60 hover:bg-blue-800 text-blue-200 hover:text-white rounded-xl border border-blue-400/30 transition cursor-pointer flex items-center justify-center"
               title="Refresh Queue Status"
@@ -202,6 +269,47 @@ export default function DashboardPage() {
             >
               <RefreshCw className="w-4 h-4" />
             </button>
+
+            {showNotifications && (
+              <div className="absolute right-0 top-14 z-40 w-80 sm:w-96 bg-white text-slate-800 rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+                <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                  <span className="font-heading font-bold text-xs text-slate-800">
+                    Notifications ({unreadCount} unread)
+                  </span>
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleMarkAllRead}
+                      className="text-[11px] font-bold text-ua-blue hover:underline cursor-pointer"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                  {notifications.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-400">
+                      No notifications yet.
+                    </div>
+                  ) : (
+                    notifications.map((n) => (
+                      <div
+                        key={n.id}
+                        className={`p-3.5 text-xs space-y-1 ${n.isRead ? 'bg-white' : 'bg-blue-50/50'}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-heading font-bold text-slate-900">{n.title}</span>
+                          <span className="text-[10px] text-slate-400">
+                            {new Date(n.createdAt).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <p className="text-slate-600 leading-relaxed">{n.message}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -326,6 +434,9 @@ export default function DashboardPage() {
                     </div>
 
                     <div>
+                      <div className="text-[11px] font-mono font-bold text-ua-blue mb-0.5">
+                        {getDisplayReferenceNumber(appt)}
+                      </div>
                       <h3 className="font-heading font-bold text-sm text-slate-900 leading-snug">
                         {appt.purpose}
                       </h3>
@@ -409,9 +520,11 @@ export default function DashboardPage() {
                     {appt.status === 'CONFIRMED' && (
                       <>
                         <button
-                          onClick={() =>
-                            setActionModal({ type: 'RESCHEDULE', appointment: appt })
-                          }
+                          onClick={() => {
+                            setRescheduleDate(new Date().toISOString().split('T')[0]);
+                            setActionError(null);
+                            setActionModal({ type: 'RESCHEDULE', appointment: appt });
+                          }}
                           className="min-h-[44px] min-w-[44px] p-2 text-slate-600 hover:text-ua-blue hover:bg-slate-100 rounded-xl border border-slate-200 transition cursor-pointer flex items-center justify-center"
                           title="Reschedule Appointment"
                           aria-label="Reschedule Appointment"
@@ -440,12 +553,33 @@ export default function DashboardPage() {
         {/* Section: Past & Completed Appointments */}
         {pastAppointments.length > 0 && (
           <section className="space-y-4 pt-4 border-t border-slate-200">
-            <h2 className="font-heading text-base font-bold text-slate-700">Past & Completed Visits</h2>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h2 className="font-heading text-base font-bold text-slate-700">
+                Appointment History ({filteredPastAppointments.length})
+              </h2>
+              <div className="flex flex-wrap gap-1.5">
+                {(['ALL', 'COMPLETED', 'CANCELLED', 'MISSED', 'EXPIRED'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setHistoryFilter(st)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-heading font-bold transition cursor-pointer ${
+                      historyFilter === st
+                        ? 'bg-ua-blue text-white shadow-sm'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 text-slate-600 uppercase tracking-wider font-heading font-bold border-b border-slate-200">
                     <tr>
+                      <th className="px-5 py-3">Ref #</th>
                       <th className="px-5 py-3">Purpose</th>
                       <th className="px-5 py-3">Date</th>
                       <th className="px-5 py-3">Time Slot</th>
@@ -455,8 +589,11 @@ export default function DashboardPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {pastAppointments.map((appt) => (
+                    {filteredPastAppointments.map((appt) => (
                       <tr key={appt.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="px-5 py-3 font-mono font-bold text-ua-blue whitespace-nowrap">
+                          {getDisplayReferenceNumber(appt)}
+                        </td>
                         <td className="px-5 py-3 font-semibold text-slate-900">
                           {appt.purpose}
                         </td>
@@ -538,17 +675,43 @@ export default function DashboardPage() {
                     <label className="block text-xs font-heading font-bold text-slate-700 uppercase tracking-wider mb-1">
                       New Time Slot
                     </label>
-                    <select
-                      value={rescheduleSlot}
-                      onChange={(e) => setRescheduleSlot(e.target.value)}
-                      className="min-h-[44px] w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-ua-blue font-medium"
-                    >
-                      {TIME_SLOTS.map((slot) => (
-                        <option key={slot} value={slot}>
-                          {slot}
-                        </option>
-                      ))}
-                    </select>
+                    {rescheduleDateClosed ? (
+                      <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl">
+                        The Finance Office is closed on this date. Please select another date.
+                      </div>
+                    ) : (
+                      <select
+                        value={rescheduleSlot}
+                        onChange={(e) => setRescheduleSlot(e.target.value)}
+                        className="min-h-[44px] w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-ua-blue font-medium"
+                      >
+                        {(rescheduleSlots.length > 0
+                          ? rescheduleSlots
+                          : TIME_SLOTS.map((slot) => ({
+                              slot,
+                              availableSlots: 10,
+                              isFull: false,
+                              isClosed: false,
+                            }))
+                        ).map((s: any) => (
+                          <option
+                            key={s.slot}
+                            value={s.slot}
+                            disabled={s.isFull || s.isClosed}
+                          >
+                            {s.slot}{' '}
+                            {s.isClosed
+                              ? '(Closed)'
+                              : s.isFull
+                              ? '(Full)'
+                              : `(${s.availableSlots} left)`}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <p className="text-[11px] text-slate-500 mt-1.5">
+                      Rescheduling will invalidate your previous QR code and issue a brand-new QR ticket.
+                    </p>
                   </div>
                 </div>
               )}

@@ -16,6 +16,7 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronUp,
+  Camera,
 } from 'lucide-react';
 
 export default function DoorKioskPage() {
@@ -26,9 +27,12 @@ export default function DoorKioskPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<string>('');
 
-  // Manual Backup Mode states
+  // Manual Backup Mode & Camera Scanner states
   const [manualMode, setManualMode] = useState(false);
   const [manualInput, setManualInput] = useState('');
+  const [cameraMode, setCameraMode] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const scannerInstanceRef = useRef<any>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const manualInputRef = useRef<HTMLInputElement | null>(null);
@@ -361,8 +365,52 @@ export default function DoorKioskPage() {
           </div>
         )}
 
-        {/* Toggle for Manual Backup Input */}
-        <div className="pt-2">
+        {/* Toggle for Camera Scanner & Manual Backup Input */}
+        <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={async () => {
+              const nextCam = !cameraMode;
+              setCameraError(null);
+              if (nextCam) {
+                setCameraMode(true);
+                setTimeout(async () => {
+                  try {
+                    const { Html5Qrcode } = await import('html5-qrcode');
+                    const qr = new Html5Qrcode('kiosk-camera-reader');
+                    scannerInstanceRef.current = qr;
+                    await qr.start(
+                      { facingMode: 'environment' },
+                      { fps: 10, qrbox: { width: 220, height: 220 } },
+                      (decodedText: string) => {
+                        if (decodedText) {
+                          handleValidate(decodedText.trim());
+                        }
+                      },
+                      () => {}
+                    );
+                  } catch (err: any) {
+                    setCameraError(err?.message || 'Camera access unavailable. Please allow camera permission or use USB scanner.');
+                  }
+                }, 150);
+              } else {
+                if (scannerInstanceRef.current) {
+                  try {
+                    await scannerInstanceRef.current.stop();
+                    scannerInstanceRef.current.clear();
+                  } catch {}
+                  scannerInstanceRef.current = null;
+                }
+                setCameraMode(false);
+                focusInput();
+              }
+            }}
+            className="inline-flex items-center gap-2 text-xs font-heading font-medium text-slate-300 hover:text-white transition px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-ua-blue cursor-pointer"
+          >
+            <Camera className="w-4 h-4 text-ua-gold" />
+            <span>{cameraMode ? 'Stop Camera Scanner' : 'Use Device Camera Scanner'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -383,6 +431,23 @@ export default function DoorKioskPage() {
             {manualMode ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           </button>
         </div>
+
+        {/* Camera QR Reader Card */}
+        {cameraMode && (
+          <div className="p-5 bg-slate-900 border border-slate-800 rounded-2xl shadow-xl space-y-3">
+            <div className="text-xs font-heading font-bold uppercase tracking-wider text-slate-300 flex items-center justify-center gap-2">
+              <Camera className="w-4 h-4 text-ua-gold" />
+              <span>Camera QR Scanner Active</span>
+            </div>
+            {cameraError ? (
+              <div className="p-3 bg-rose-950/70 border border-rose-700 text-rose-200 rounded-xl text-xs">
+                {cameraError}
+              </div>
+            ) : (
+              <div id="kiosk-camera-reader" className="mx-auto max-w-xs rounded-xl overflow-hidden bg-black" />
+            )}
+          </div>
+        )}
 
         {/* Expandable Manual Input Card */}
         {manualMode && (

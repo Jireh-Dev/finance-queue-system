@@ -533,6 +533,7 @@ export default function AdminConsole() {
                           <option value="STUDENT">STUDENT</option>
                           <option value="PARENT">PARENT</option>
                           <option value="STAFF">STAFF</option>
+                          <option value="CASHIER">CASHIER</option>
                           <option value="ADMIN">ADMIN</option>
                           <option value="KIOSK">KIOSK</option>
                         </select>
@@ -610,6 +611,7 @@ export default function AdminConsole() {
                     className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
                   >
                     <option value="STAFF">STAFF (Cashier Terminal)</option>
+                    <option value="CASHIER">CASHIER (Cashier Terminal)</option>
                     <option value="KIOSK">KIOSK (Door Scanner PC/Tablet)</option>
                     <option value="ADMIN">ADMIN (System Administrator)</option>
                     <option value="STUDENT">STUDENT</option>
