@@ -8,7 +8,7 @@ import { broadcastQueueUpdate } from '@/lib/events';
 import { sendQueueNotification } from '@/lib/notifications';
 import { MAX_SLOT_CAPACITY, getDisplayReferenceNumber } from '@/lib/constants';
 import { getPHTDayRange, getPHTSlotWindow } from '@/lib/date-utils';
-import { getDateSlotAvailability, formatPHTDateKey } from '@/lib/schedule';
+import { getDateSlotAvailability, formatPHTDateKey, expireStaleAppointments } from '@/lib/schedule';
 import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';
@@ -25,16 +25,8 @@ export async function GET(req: NextRequest) {
     const date = searchParams.get('date');
     const query = searchParams.get('q');
 
-    // Automatically mark past-due CONFIRMED appointments as EXPIRED
-    await prisma.appointment
-      .updateMany({
-        where: {
-          status: 'CONFIRMED',
-          expiresAt: { lt: new Date() },
-        },
-        data: { status: 'EXPIRED' },
-      })
-      .catch((err) => console.warn('Auto-expire check failed:', err));
+    // Automatically mark stale past-day & past-due appointments as EXPIRED
+    await expireStaleAppointments();
 
     const where: any = {};
 

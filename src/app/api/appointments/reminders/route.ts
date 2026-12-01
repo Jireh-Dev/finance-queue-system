@@ -4,6 +4,7 @@ import { getSession } from '@/lib/auth';
 import { getPHTDayRange } from '@/lib/date-utils';
 import { sendQueueNotification } from '@/lib/notifications';
 import { getDisplayReferenceNumber } from '@/lib/constants';
+import { expireStaleAppointments } from '@/lib/schedule';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,6 +25,9 @@ export async function POST(req: NextRequest) {
     if (!isCronAuthorized && !isStaffOrAdmin) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
     }
+
+    // Sweep and expire any leftover active appointments from prior PHT days
+    await expireStaleAppointments();
 
     // Find CONFIRMED appointments for today and tomorrow (PHT) that haven't received a reminder
     const { startOfDay } = getPHTDayRange(new Date());

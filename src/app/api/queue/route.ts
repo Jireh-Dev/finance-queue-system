@@ -2,14 +2,17 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import { getSession } from '@/lib/auth';
 import { getPHTDayRange } from '@/lib/date-utils';
+import { expireStaleAppointments } from '@/lib/schedule';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
+    await expireStaleAppointments();
     const { startOfDay, endOfDay } = getPHTDayRange();
     const session = await getSession();
-    const isStaffOrAdmin = session?.role === 'STAFF' || session?.role === 'ADMIN';
+    const isStaffOrAdmin =
+      session?.role === 'STAFF' || session?.role === 'CASHIER' || session?.role === 'ADMIN';
 
     // Fetch appointments for today.
     // If request is authenticated as STAFF or ADMIN, include student user details so cashiers can identify the student.

@@ -110,3 +110,40 @@ export async function getDateSlotAvailability(dateStr: string): Promise<{
   };
 }
 
+/**
+ * Automatically marks any appointment whose scheduled PHT date is strictly before today
+ * (appointmentDate < startOfTodayPHT) as EXPIRED if it is still in an active state
+ * (PENDING, CONFIRMED, CHECKED_IN, or SERVING), clearing counterName and servedTime.
+ * Also expires un-checked-in PENDING/CONFIRMED appointments whose expiresAt has passed.
+ */
+export async function expireStaleAppointments() {
+  const { startOfDay } = getPHTDayRange();
+  const now = new Date();
+
+  try {
+    await prisma.appointment.updateMany({
+      where: {
+        appointmentDate: { lt: startOfDay },
+        status: { in: ['PENDING', 'CONFIRMED', 'CHECKED_IN', 'SERVING'] },
+      },
+      data: {
+        status: 'EXPIRED',
+        counterName: null,
+        servedTime: null,
+      },
+    });
+
+    await prisma.appointment.updateMany({
+      where: {
+        status: { in: ['PENDING', 'CONFIRMED'] },
+        expiresAt: { lt: now },
+      },
+      data: {
+        status: 'EXPIRED',
+      },
+    });
+  } catch (err) {
+    console.warn('Auto-expire stale appointments failed:', err);
+  }
+}
+
