@@ -22,7 +22,9 @@ export async function verifyPassword(password: string, hash: string): Promise<bo
 
 export function signUserToken(user: {
   id: string;
-  email: string;
+  email?: string | null;
+  phone?: string | null;
+  phoneVerified?: boolean;
   role: string;
   firstName: string;
   lastName: string;
@@ -32,7 +34,9 @@ export function signUserToken(user: {
   return jwt.sign(
     {
       id: user.id,
-      email: user.email,
+      email: user.email || null,
+      phone: user.phone || null,
+      phoneVerified: Boolean(user.phoneVerified),
       role: user.role as UserRole,
       firstName: user.firstName,
       lastName: user.lastName,
@@ -67,6 +71,8 @@ export async function getSession(): Promise<UserSession | null> {
       select: {
         id: true,
         email: true,
+        phone: true,
+        phoneVerified: true,
         role: true,
         firstName: true,
         lastName: true,
@@ -82,6 +88,8 @@ export async function getSession(): Promise<UserSession | null> {
     return {
       id: dbUser.id,
       email: dbUser.email,
+      phone: dbUser.phone,
+      phoneVerified: dbUser.phoneVerified,
       role: dbUser.role as UserRole,
       firstName: dbUser.firstName,
       lastName: dbUser.lastName,

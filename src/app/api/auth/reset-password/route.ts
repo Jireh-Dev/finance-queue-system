@@ -4,6 +4,7 @@ import { hashPassword } from '@/lib/auth';
 import { hashToken } from '@/lib/security';
 import { createAuditLog } from '@/lib/audit';
 import { strongPasswordSchema } from '@/lib/validations';
+import { verifyPhoneOtp } from '@/lib/sms';
 
 export async function POST(req: NextRequest) {
   try {
@@ -14,19 +15,69 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
     }
 
-    const token = typeof body.token === 'string' ? body.token.trim() : '';
     const newPassword = body.newPassword ?? body.password;
-
-    if (!token) {
-      return NextResponse.json({ error: 'Reset token is required.' }, { status: 400 });
-    }
-
     const passwordValidation = strongPasswordSchema.safeParse(newPassword);
     if (!passwordValidation.success) {
       return NextResponse.json(
         { error: passwordValidation.error.issues[0]?.message || 'Invalid password' },
         { status: 400 }
       );
+    }
+
+    // Mode 1: Phone OTP Password Reset
+    if (body.mode === 'PHONE_OTP') {
+      const rawPhone = typeof body.phone === 'string' ? body.phone : '';
+      const rawOtp = typeof body.otp === 'string' ? body.otp : '';
+
+      const otpCheck = await verifyPhoneOtp(rawPhone, rawOtp, 'RESET_PASSWORD');
+      if (!otpCheck.valid || !otpCheck.phone) {
+        return NextResponse.json(
+          { error: otpCheck.error || 'Invalid or expired OTP code.' },
+          { status: 400 }
+        );
+      }
+
+      const user = await prisma.user.findUnique({
+        where: { phone: otpCheck.phone },
+      });
+
+      if (!user) {
+        return NextResponse.json(
+          { error: 'No account found for this mobile number.' },
+          { status: 404 }
+        );
+      }
+
+      const newPasswordHash = await hashPassword(passwordValidation.data);
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          passwordHash: newPasswordHash,
+          tokenVersion: { increment: 1 },
+        },
+      });
+
+      await createAuditLog({
+        userId: user.id,
+        action: 'PASSWORD_RESET_SUCCESS',
+        details: { phone: user.phone, method: 'PHONE_OTP' },
+        ipAddress: ip,
+      });
+
+      return NextResponse.json(
+        {
+          success: true,
+          message: 'Your password has been successfully reset. You can now sign in.',
+        },
+        { status: 200 }
+      );
+    }
+
+    // Mode 2: Email Token Reset
+    const token = typeof body.token === 'string' ? body.token.trim() : '';
+    if (!token) {
+      return NextResponse.json({ error: 'Reset token is required.' }, { status: 400 });
     }
 
     const hashedToken = hashToken(token);
@@ -62,7 +113,7 @@ export async function POST(req: NextRequest) {
     await createAuditLog({
       userId: user.id,
       action: 'PASSWORD_RESET_SUCCESS',
-      details: { email: user.email },
+      details: { email: user.email, method: 'EMAIL_LINK' },
       ipAddress: ip,
     });
 

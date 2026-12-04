@@ -1,6 +1,6 @@
 import prisma from '@/lib/db';
 import { TIME_SLOTS, MAX_SLOT_CAPACITY } from '@/lib/constants';
-import { getPHTDayRange } from '@/lib/date-utils';
+import { getPHTDayRange, getPHTSlotWindow, getTodayPHTDateString } from '@/lib/date-utils';
 
 export interface EffectiveSlotInfo {
   slot: string;
@@ -9,6 +9,8 @@ export interface EffectiveSlotInfo {
   availableSlots: number;
   isFull: boolean;
   isClosed: boolean;
+  isPast: boolean;
+  available: boolean;
   reason?: string | null;
 }
 
@@ -83,13 +85,21 @@ export async function getDateSlotAvailability(dateStr: string): Promise<{
     overrides.filter((o) => o.timeSlot !== 'ALL').map((o) => [o.timeSlot, o])
   );
 
+  const todayPHT = getTodayPHTDateString();
+  const isTodayPHT = dateKey === todayPHT;
+  const isPastDate = dateKey < todayPHT;
+  const now = new Date();
+
   const slots: EffectiveSlotInfo[] = slotConfigs.map((cfg) => {
     const slotOverride = overrideMap.get(cfg.slot);
     const isClosed = isDateClosed || Boolean(slotOverride?.isClosed);
+    const slotWindow = getPHTSlotWindow(selectedDate, cfg.slot);
+    const isPast = isPastDate || (isTodayPHT && Boolean(slotWindow && now >= slotWindow.startTime));
     const maxCapacity = slotOverride?.maxCapacity ?? cfg.maxCapacity;
     const bookedCount = slotCounts[cfg.slot] || 0;
-    const availableSlots = isClosed ? 0 : Math.max(0, maxCapacity - bookedCount);
-    const isFull = isClosed || bookedCount >= maxCapacity;
+    const availableSlots = isClosed || isPast ? 0 : Math.max(0, maxCapacity - bookedCount);
+    const isFull = isClosed || isPast || bookedCount >= maxCapacity;
+    const available = !isClosed && !isPast && bookedCount < maxCapacity;
 
     return {
       slot: cfg.slot,
@@ -98,6 +108,8 @@ export async function getDateSlotAvailability(dateStr: string): Promise<{
       availableSlots,
       isFull,
       isClosed,
+      isPast,
+      available,
       reason: isDateClosed ? closedReason : slotOverride?.reason || null,
     };
   });

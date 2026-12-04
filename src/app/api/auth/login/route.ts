@@ -2,14 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/db';
 import { verifyPassword, signUserToken, SESSION_COOKIE_OPTIONS } from '@/lib/auth';
 import { createAuditLog } from '@/lib/audit';
-import { loginSchema, formatZodError } from '@/lib/validations';
 import { checkRateLimit, checkDistributedRateLimit } from '@/lib/rate-limit';
+import { normalizePhPhone, verifyPhoneOtp } from '@/lib/sms';
 
 export async function POST(req: NextRequest) {
   try {
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
 
-    // Rate Limiting: higher IP threshold (25/min) for shared campus Wi-Fi/NAT, plus strict per-email+IP lockout
     const ipRateLimit = checkRateLimit(`login-ip:${ip}`, { limit: 25, windowSeconds: 60 });
     if (!ipRateLimit.allowed) {
       return NextResponse.json(
@@ -17,12 +16,7 @@ export async function POST(req: NextRequest) {
           error: `Too many login attempts from this network. Please try again in ${ipRateLimit.retryAfterSeconds} seconds.`,
           retryAfter: ipRateLimit.retryAfterSeconds,
         },
-        {
-          status: 429,
-          headers: {
-            'Retry-After': String(ipRateLimit.retryAfterSeconds),
-          },
-        }
+        { status: 429, headers: { 'Retry-After': String(ipRateLimit.retryAfterSeconds) } }
       );
     }
 
@@ -31,18 +25,94 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
     }
 
-    // Zod Schema Validation
-    const validation = loginSchema.safeParse(body);
-    if (!validation.success) {
-      const formatted = formatZodError(validation.error);
-      return NextResponse.json(formatted, { status: 400 });
+    // Mode 1: Passwordless Phone OTP Login (for Parents / Phone-registered accounts)
+    if (body.mode === 'OTP') {
+      const rawPhone = typeof body.phone === 'string' ? body.phone : '';
+      const rawOtp = typeof body.otp === 'string' ? body.otp : '';
+
+      const normalizedPhone = normalizePhPhone(rawPhone);
+      if (!normalizedPhone) {
+        return NextResponse.json(
+          { error: 'Please enter a valid Philippine mobile number (09XXXXXXXXX).' },
+          { status: 400 }
+        );
+      }
+
+      const accountRateLimit = await checkDistributedRateLimit(`auth-otp:${normalizedPhone}:${ip}`, {
+        limit: 5,
+        windowSeconds: 60,
+      });
+      if (!accountRateLimit.allowed) {
+        return NextResponse.json(
+          {
+            error: `Too many login attempts. Please wait ${accountRateLimit.retryAfterSeconds} seconds before trying again.`,
+          },
+          { status: 429, headers: { 'Retry-After': String(accountRateLimit.retryAfterSeconds) } }
+        );
+      }
+
+      const otpCheck = await verifyPhoneOtp(normalizedPhone, rawOtp, 'LOGIN');
+      if (!otpCheck.valid) {
+        return NextResponse.json(
+          { error: otpCheck.error || 'Invalid OTP code.' },
+          { status: 401 }
+        );
+      }
+
+      const user = await prisma.user.findUnique({
+        where: { phone: normalizedPhone },
+      });
+
+      if (!user) {
+        return NextResponse.json({ error: 'No account found for this mobile number.' }, { status: 404 });
+      }
+
+      const token = signUserToken(user);
+
+      await createAuditLog({
+        userId: user.id,
+        action: 'USER_LOGIN',
+        details: { phone: user.phone, role: user.role, method: 'PHONE_OTP' },
+        ipAddress: ip,
+      });
+
+      const response = NextResponse.json({
+        success: true,
+        user: {
+          id: user.id,
+          email: user.email,
+          phone: user.phone,
+          phoneVerified: user.phoneVerified,
+          role: user.role,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          studentId: user.studentId,
+        },
+      });
+
+      response.cookies.set(
+        SESSION_COOKIE_OPTIONS.name,
+        token,
+        SESSION_COOKIE_OPTIONS.options
+      );
+      return response;
     }
 
-    const { email, password } = validation.data;
-    const normalizedEmail = email.toLowerCase().trim();
+    // Mode 2: Password Login (Email OR Philippine Mobile Number + Password)
+    const identifier = String(body.identifier || body.email || '').trim();
+    const password = typeof body.password === 'string' ? body.password : '';
 
-    // Distributed Rate-Limiting per targeted account + IP
-    const accountRateLimit = await checkDistributedRateLimit(`auth:${normalizedEmail}:${ip}`, {
+    if (!identifier || !password) {
+      return NextResponse.json(
+        { error: 'Please enter your email or mobile number and password.' },
+        { status: 400 }
+      );
+    }
+
+    const normalizedPhone = normalizePhPhone(identifier);
+    const normalizedKey = normalizedPhone || identifier.toLowerCase();
+
+    const accountRateLimit = await checkDistributedRateLimit(`auth:${normalizedKey}:${ip}`, {
       limit: 5,
       windowSeconds: 60,
     });
@@ -52,27 +122,22 @@ export async function POST(req: NextRequest) {
           error: `Too many failed login attempts for this account. Please wait ${accountRateLimit.retryAfterSeconds} seconds before trying again.`,
           retryAfter: accountRateLimit.retryAfterSeconds,
         },
-        {
-          status: 429,
-          headers: {
-            'Retry-After': String(accountRateLimit.retryAfterSeconds),
-          },
-        }
+        { status: 429, headers: { 'Retry-After': String(accountRateLimit.retryAfterSeconds) } }
       );
     }
 
-    const user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
+    const user = normalizedPhone
+      ? await prisma.user.findUnique({ where: { phone: normalizedPhone } })
+      : await prisma.user.findUnique({ where: { email: normalizedKey } });
 
     if (!user) {
       await createAuditLog({
         action: 'LOGIN_FAILED',
-        details: { key: `auth:${normalizedEmail}`, email: normalizedEmail, reason: 'USER_NOT_FOUND' },
+        details: { key: `auth:${normalizedKey}`, identifier: normalizedKey, reason: 'USER_NOT_FOUND' },
         ipAddress: ip,
       });
       return NextResponse.json(
-        { error: 'Invalid email or password' },
+        { error: 'Invalid credentials' },
         { status: 401 }
       );
     }
@@ -82,11 +147,11 @@ export async function POST(req: NextRequest) {
       await createAuditLog({
         userId: user.id,
         action: 'LOGIN_FAILED',
-        details: { key: `auth:${normalizedEmail}`, email: normalizedEmail, reason: 'INVALID_CREDENTIALS' },
+        details: { key: `auth:${normalizedKey}`, identifier: normalizedKey, reason: 'INVALID_CREDENTIALS' },
         ipAddress: ip,
       });
       return NextResponse.json(
-        { error: 'Invalid email or password' },
+        { error: 'Invalid credentials' },
         { status: 401 }
       );
     }
@@ -96,7 +161,7 @@ export async function POST(req: NextRequest) {
     await createAuditLog({
       userId: user.id,
       action: 'USER_LOGIN',
-      details: { email: user.email, role: user.role },
+      details: { email: user.email, phone: user.phone, role: user.role, method: 'PASSWORD' },
       ipAddress: ip,
     });
 
@@ -105,11 +170,12 @@ export async function POST(req: NextRequest) {
       user: {
         id: user.id,
         email: user.email,
+        phone: user.phone,
+        phoneVerified: user.phoneVerified,
         role: user.role,
         firstName: user.firstName,
         lastName: user.lastName,
         studentId: user.studentId,
-        phone: user.phone,
       },
     });
 
@@ -123,7 +189,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error('Login error:', error);
     return NextResponse.json(
-      { error: 'An unexpected error occurred during login' },
+      { error: 'An error occurred during login' },
       { status: 500 }
     );
   }

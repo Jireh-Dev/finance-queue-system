@@ -100,7 +100,7 @@ export default function DashboardPage() {
         if (data?.slots) {
           setRescheduleSlots(data.slots);
           setRescheduleDateClosed(Boolean(data.isDateClosed));
-          const firstAvail = data.slots.find((s: any) => !s.isFull && !s.isClosed);
+          const firstAvail = data.slots.find((s: any) => !s.isFull && !s.isClosed && !s.isPast);
           if (firstAvail) setRescheduleSlot(firstAvail.slot);
         }
       })
@@ -698,10 +698,12 @@ export default function DashboardPage() {
                           <option
                             key={s.slot}
                             value={s.slot}
-                            disabled={s.isFull || s.isClosed}
+                            disabled={s.isFull || s.isClosed || s.isPast}
                           >
                             {s.slot}{' '}
-                            {s.isClosed
+                            {s.isPast
+                              ? '(Time Passed)'
+                              : s.isClosed
                               ? '(Closed)'
                               : s.isFull
                               ? '(Full)'

@@ -4,13 +4,13 @@ import { hashPassword, signUserToken, SESSION_COOKIE_OPTIONS } from '@/lib/auth'
 import { createAuditLog } from '@/lib/audit';
 import { registerSchema, formatZodError } from '@/lib/validations';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { normalizePhPhone, verifyPhoneOtp } from '@/lib/sms';
 
 export async function POST(req: NextRequest) {
   try {
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
 
-    // Rate Limiting: 3 registrations per minute per IP
-    const rateLimit = checkRateLimit(`register:${ip}`, { limit: 3, windowSeconds: 60 });
+    const rateLimit = checkRateLimit(`register:${ip}`, { limit: 5, windowSeconds: 60 });
     if (!rateLimit.allowed) {
       return NextResponse.json(
         {
@@ -19,9 +19,7 @@ export async function POST(req: NextRequest) {
         },
         {
           status: 429,
-          headers: {
-            'Retry-After': String(rateLimit.retryAfterSeconds),
-          },
+          headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) },
         }
       );
     }
@@ -31,50 +29,121 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
     }
 
-    // Zod Schema Validation
     const validation = registerSchema.safeParse(body);
     if (!validation.success) {
-      const formatted = formatZodError(validation.error);
-      return NextResponse.json(formatted, { status: 400 });
+      return NextResponse.json(formatZodError(validation.error), { status: 400 });
     }
 
-    const { email, password, role: requestedRole, firstName, lastName, phone, studentId } = validation.data;
+    const {
+      email: rawEmail,
+      password,
+      role: requestedRole,
+      registrationMethod,
+      firstName,
+      lastName,
+      phone: rawPhone,
+      otp,
+      studentId,
+    } = validation.data;
 
-    // RESTRICT PUBLIC REGISTRATION TO STUDENTS & PARENTS
-    // Check if the raw body or parsed role attempts to assign privileged or system roles
+    // Restrict public registration to STUDENT & PARENT
     const rawRole = (body?.role || '').toString().trim().toUpperCase();
-    if (['ADMIN', 'STAFF', 'KIOSK'].includes(rawRole) || ['ADMIN', 'STAFF', 'KIOSK'].includes(requestedRole as string)) {
+    if (['ADMIN', 'STAFF', 'CASHIER', 'KIOSK'].includes(rawRole) || ['ADMIN', 'STAFF', 'KIOSK'].includes(requestedRole as string)) {
       return NextResponse.json(
         { error: 'Unauthorized role registration. System roles must be seeded.' },
         { status: 403 }
       );
     }
 
-    // Default to STUDENT if not PARENT
     const role = requestedRole === 'PARENT' ? 'PARENT' : 'STUDENT';
+    const cleanStudentId = studentId?.trim() || null;
 
-    const existing = await prisma.user.findUnique({
-      where: { email },
-    });
-
-    if (existing) {
+    if (role === 'STUDENT' && !cleanStudentId) {
       return NextResponse.json(
-        { error: 'An account with this email already exists' },
-        { status: 409 }
+        { error: 'Student ID Number is required for student accounts.' },
+        { status: 400 }
       );
+    }
+
+    const finalEmail: string | null = rawEmail ? rawEmail.trim().toLowerCase() : null;
+    let finalPhone: string | null = null;
+    let phoneVerified = false;
+
+    if (registrationMethod === 'PHONE') {
+      if (role !== 'PARENT') {
+        return NextResponse.json(
+          { error: 'Phone OTP registration is available for Parent / Guardian accounts.' },
+          { status: 400 }
+        );
+      }
+      if (!rawPhone || !otp) {
+        return NextResponse.json(
+          { error: 'Mobile number and 6-digit OTP code are required.' },
+          { status: 400 }
+        );
+      }
+
+      const otpCheck = await verifyPhoneOtp(rawPhone, otp, 'REGISTER');
+      if (!otpCheck.valid || !otpCheck.phone) {
+        return NextResponse.json(
+          { error: otpCheck.error || 'Invalid OTP code.' },
+          { status: 400 }
+        );
+      }
+
+      finalPhone = otpCheck.phone;
+      phoneVerified = true;
+    } else {
+      if (!finalEmail) {
+        return NextResponse.json(
+          { error: 'Please provide a valid institutional or personal email address.' },
+          { status: 400 }
+        );
+      }
+      if (rawPhone && rawPhone.trim()) {
+        const normalized = normalizePhPhone(rawPhone);
+        if (!normalized) {
+          return NextResponse.json(
+            { error: 'Please enter a valid Philippine mobile number (09XXXXXXXXX).' },
+            { status: 400 }
+          );
+        }
+        finalPhone = normalized;
+      }
+    }
+
+    if (finalEmail) {
+      const existingEmail = await prisma.user.findUnique({ where: { email: finalEmail } });
+      if (existingEmail) {
+        return NextResponse.json(
+          { error: 'An account with this email already exists' },
+          { status: 409 }
+        );
+      }
+    }
+
+    if (finalPhone) {
+      const existingPhone = await prisma.user.findUnique({ where: { phone: finalPhone } });
+      if (existingPhone) {
+        return NextResponse.json(
+          { error: 'An account with this mobile number already exists' },
+          { status: 409 }
+        );
+      }
     }
 
     const passwordHash = await hashPassword(password);
 
     const user = await prisma.user.create({
       data: {
-        email,
+        email: finalEmail,
         passwordHash,
         role,
         firstName,
         lastName,
-        phone: phone || null,
-        studentId: studentId || null,
+        phone: finalPhone,
+        phoneVerified,
+        studentId: cleanStudentId,
       },
     });
 
@@ -83,7 +152,13 @@ export async function POST(req: NextRequest) {
     await createAuditLog({
       userId: user.id,
       action: 'USER_REGISTERED',
-      details: { email: user.email, role: user.role, name: `${user.firstName} ${user.lastName}` },
+      details: {
+        email: user.email,
+        phone: user.phone,
+        phoneVerified: user.phoneVerified,
+        role: user.role,
+        name: `${user.firstName} ${user.lastName}`,
+      },
       ipAddress: ip,
     });
 
@@ -97,6 +172,7 @@ export async function POST(req: NextRequest) {
         lastName: user.lastName,
         studentId: user.studentId,
         phone: user.phone,
+        phoneVerified: user.phoneVerified,
       },
     });
 

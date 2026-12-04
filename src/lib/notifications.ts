@@ -2,7 +2,7 @@ import prisma from '@/lib/db';
 import { getSharedTransporter, getFromAddress } from '@/lib/mailer';
 
 interface SendNotificationOptions {
-  to: string;
+  to?: string | null;
   recipientName: string;
   userId?: string;
   appointmentId?: string;
@@ -188,6 +188,11 @@ export async function sendQueueNotification({
           },
         })
         .catch((err) => console.warn('Could not persist in-app notification:', err));
+    }
+
+    if (!to) {
+      console.log(`[Notification In-App Only (No Email)] Type: ${type} | Recipient: ${recipientName}`);
+      return { success: true, inAppOnly: true };
     }
 
     const transporter = getSharedTransporter();

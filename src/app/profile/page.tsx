@@ -165,8 +165,13 @@ export default function ProfilePage() {
                   {user?.role}
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mt-1 flex items-center gap-2">
-                <span>{user?.email}</span>
+              <p className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-2">
+                <span>{user?.email || user?.phone || 'No contact set'}</span>
+                {user?.phoneVerified && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    Verified Mobile
+                  </span>
+                )}
                 {user?.studentId && (
                   <>
                     <span>•</span>
@@ -246,9 +251,10 @@ export default function ProfilePage() {
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
                   <input
                     type="email"
-                    required
+                    required={Boolean(user?.email)}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
+                    placeholder="Add an email address (optional)"
                     className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-ua-blue focus:outline-none"
                   />
                 </div>

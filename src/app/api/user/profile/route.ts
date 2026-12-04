@@ -3,13 +3,14 @@ import prisma from '@/lib/db';
 import { getSession, signUserToken, SESSION_COOKIE_OPTIONS } from '@/lib/auth';
 import { createAuditLog } from '@/lib/audit';
 import { z } from 'zod';
+import { normalizePhPhone } from '@/lib/sms';
 
 export const dynamic = 'force-dynamic';
 
 const updateProfileSchema = z.object({
   firstName: z.string().trim().min(1, 'First name cannot be empty').max(50).optional(),
   lastName: z.string().trim().min(1, 'Last name cannot be empty').max(50).optional(),
-  email: z.string().trim().toLowerCase().email('Please enter a valid email address').optional(),
+  email: z.string().trim().toLowerCase().email('Please enter a valid email address').optional().nullable().or(z.literal('')),
   phone: z.string().trim().max(30).optional().nullable(),
 });
 
@@ -29,6 +30,7 @@ export async function GET() {
         firstName: true,
         lastName: true,
         phone: true,
+        phoneVerified: true,
         studentId: true,
         createdAt: true,
         updatedAt: true,
@@ -71,7 +73,31 @@ export async function PATCH(req: NextRequest) {
 
     if (firstName) updateData.firstName = firstName;
     if (lastName) updateData.lastName = lastName;
-    if (phone !== undefined) updateData.phone = phone ? phone.trim() : null;
+    if (phone !== undefined) {
+      if (phone && phone.trim()) {
+        const normalized = normalizePhPhone(phone);
+        if (!normalized) {
+          return NextResponse.json(
+            { error: 'Please enter a valid Philippine mobile number (09XXXXXXXXX).' },
+            { status: 400 }
+          );
+        }
+        if (normalized !== session.phone) {
+          const existingPhone = await prisma.user.findUnique({ where: { phone: normalized } });
+          if (existingPhone && existingPhone.id !== session.id) {
+            return NextResponse.json(
+              { error: 'An account with this mobile number already exists' },
+              { status: 409 }
+            );
+          }
+          updateData.phone = normalized;
+          updateData.phoneVerified = false;
+        }
+      } else {
+        updateData.phone = null;
+        updateData.phoneVerified = false;
+      }
+    }
 
     // Email change verification check
     if (email && email !== session.email) {
@@ -97,6 +123,7 @@ export async function PATCH(req: NextRequest) {
         firstName: true,
         lastName: true,
         phone: true,
+        phoneVerified: true,
         studentId: true,
         createdAt: true,
         updatedAt: true,

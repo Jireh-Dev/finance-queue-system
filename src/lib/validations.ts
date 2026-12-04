@@ -41,9 +41,13 @@ export const registerSchema = z.object({
     .string()
     .trim()
     .toLowerCase()
-    .email('Please provide a valid institutional or personal email'),
+    .email('Please provide a valid institutional or personal email')
+    .optional()
+    .nullable()
+    .or(z.literal('')),
   password: strongPasswordSchema,
   role: z.enum(['STUDENT', 'PARENT', 'STAFF', 'ADMIN', 'KIOSK']).default('STUDENT'),
+  registrationMethod: z.enum(['EMAIL', 'PHONE']).default('EMAIL'),
   firstName: z
     .string()
     .trim()
@@ -55,6 +59,7 @@ export const registerSchema = z.object({
     .min(1, 'Last name cannot be empty')
     .max(50, 'Last name is too long'),
   phone: z.string().trim().optional().nullable(),
+  otp: z.string().trim().optional().nullable(),
   studentId: z.string().trim().optional().nullable(),
 });
 

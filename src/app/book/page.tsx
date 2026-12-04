@@ -31,7 +31,7 @@ export default function BookAppointmentPage() {
   const [timeSlot, setTimeSlot] = useState(TIME_SLOTS[2]); // 09:00 AM - 09:30 AM
 
   // Slot Capacity Tracking
-  const [slotList, setSlotList] = useState<Array<{ slot: string; bookedCount: number; maxCapacity: number; availableSlots: number; isFull: boolean; isClosed?: boolean; reason?: string | null }>>([]);
+  const [slotList, setSlotList] = useState<Array<{ slot: string; bookedCount: number; maxCapacity: number; availableSlots: number; isFull: boolean; isClosed?: boolean; isPast?: boolean; reason?: string | null }>>([]);
   const [isDateClosed, setIsDateClosed] = useState(false);
   const [closedReason, setClosedReason] = useState<string | null>(null);
   const [loadingSlots, setLoadingSlots] = useState(false);
@@ -56,8 +56,8 @@ export default function BookAppointmentPage() {
           setClosedReason(data.closedReason || null);
 
           const current = data.slots.find((s: any) => s.slot === timeSlot);
-          if (!current || current.isFull || current.isClosed) {
-            const firstAvailable = data.slots.find((s: any) => !s.isFull && !s.isClosed);
+          if (!current || current.isFull || current.isClosed || current.isPast) {
+            const firstAvailable = data.slots.find((s: any) => !s.isFull && !s.isClosed && !s.isPast);
             if (firstAvailable) {
               setTimeSlot(firstAvailable.slot);
             }
@@ -117,7 +117,7 @@ export default function BookAppointmentPage() {
     }
 
     const selectedInfo = slotList.find((s) => s.slot === timeSlot);
-    if (!selectedInfo || selectedInfo.isFull || selectedInfo.isClosed) {
+    if (!selectedInfo || selectedInfo.isFull || selectedInfo.isClosed || selectedInfo.isPast) {
       setError('Please select an available time slot.');
       return;
     }
@@ -412,10 +412,11 @@ export default function BookAppointmentPage() {
                           availableSlots: 10,
                           isFull: false,
                           isClosed: false,
+                          isPast: false,
                         }))
                     ).map((info) => {
                       const slot = info.slot;
-                      const isUnavailable = info.isFull || info.isClosed;
+                      const isUnavailable = info.isFull || info.isClosed || info.isPast;
                       const available = info.availableSlots ?? 10;
                       const max = info.maxCapacity ?? 10;
 
@@ -437,7 +438,9 @@ export default function BookAppointmentPage() {
                           {/* Availability Pill */}
                           <span
                             className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
-                              info.isClosed
+                              info.isPast
+                                ? 'bg-slate-200 text-slate-500 font-bold'
+                                : info.isClosed
                                 ? 'bg-slate-200 text-slate-600 font-bold'
                                 : info.isFull
                                 ? 'bg-rose-100 text-rose-700 font-bold'
@@ -448,7 +451,9 @@ export default function BookAppointmentPage() {
                                 : 'bg-emerald-50 text-emerald-700'
                             }`}
                           >
-                            {info.isClosed
+                            {info.isPast
+                              ? 'Time Passed'
+                              : info.isClosed
                               ? 'Closed'
                               : info.isFull
                               ? 'Full (0 left)'

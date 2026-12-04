@@ -10,12 +10,13 @@ datasource db {
 
 model User {
   id                  String        @id @default(cuid())
-  email               String        @unique
+  email               String?       @unique
   passwordHash        String
   role                String        @default("STUDENT") // STUDENT, PARENT, STAFF, ADMIN
   firstName           String
   lastName            String
-  phone               String?
+  phone               String?       @unique
+  phoneVerified       Boolean       @default(false)
   studentId           String?
   resetPasswordToken  String?       @unique
   resetPasswordExpiry DateTime?
@@ -26,6 +27,18 @@ model User {
   appointments  Appointment[]
   auditLogs     AuditLog[]
   notifications Notification[]
+}
+
+model OtpVerification {
+  id        String   @id @default(cuid())
+  phone     String
+  codeHash  String
+  purpose   String   // REGISTER, LOGIN, RESET_PASSWORD
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@index([phone, purpose])
 }
 
 model Appointment {

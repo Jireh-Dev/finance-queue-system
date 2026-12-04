@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
       where: { email },
     });
 
-    if (!user) {
+    if (!user || !user.email) {
       return NextResponse.json(GENERIC_RESPONSE);
     }
 

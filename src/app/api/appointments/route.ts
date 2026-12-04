@@ -165,9 +165,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Reject booking for a slot whose end time has already passed in PHT
+    if (slotInfo.isPast) {
+      return NextResponse.json(
+        { error: `The time slot "${timeSlot}" has already passed for this date.` },
+        { status: 400 }
+      );
+    }
+
+    // Reject booking for a slot whose start time has already passed in PHT
     const slotWindow = getPHTSlotWindow(apptDate, timeSlot);
-    if (slotWindow && new Date() >= slotWindow.endTime) {
+    if (slotWindow && new Date() >= slotWindow.startTime) {
       return NextResponse.json(
         { error: `The time slot "${timeSlot}" has already passed for this date.` },
         { status: 400 }

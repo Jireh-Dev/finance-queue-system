@@ -179,8 +179,15 @@ export async function PATCH(
         );
       }
 
+      if (slotInfo.isPast) {
+        return NextResponse.json(
+          { error: `The time slot "${timeSlot}" has already passed for this date.` },
+          { status: 400 }
+        );
+      }
+
       const slotWindow = getPHTSlotWindow(newApptDate, timeSlot);
-      if (slotWindow && new Date() >= slotWindow.endTime) {
+      if (slotWindow && new Date() >= slotWindow.startTime) {
         return NextResponse.json(
           { error: `The time slot "${timeSlot}" has already passed for this date.` },
           { status: 400 }

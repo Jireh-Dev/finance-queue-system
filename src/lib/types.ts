@@ -14,7 +14,9 @@ export type PaymentStatus = 'PAID' | 'PARTIAL' | 'UNPAID' | 'FOR_FOLLOW_UP';
 
 export interface UserSession {
   id: string;
-  email: string;
+  email: string | null;
+  phone?: string | null;
+  phoneVerified?: boolean;
   role: UserRole;
   firstName: string;
   lastName: string;
