@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   AlertCircle,
   ArrowRight,
-  MessageSquare,
 } from 'lucide-react';
 
 export default function ForgotPasswordPage() {
@@ -25,7 +24,6 @@ export default function ForgotPasswordPage() {
   const [submitted, setSubmitted] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [phoneResetSuccess, setPhoneResetSuccess] = useState(false);
-  const [demoOtp, setDemoOtp] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
@@ -56,7 +54,6 @@ export default function ForgotPasswordPage() {
   const handleSendResetOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setDemoOtp(null);
     setLoading(true);
 
     try {
@@ -70,7 +67,6 @@ export default function ForgotPasswordPage() {
       if (!res.ok) throw new Error(data.error || 'Failed to send reset OTP');
 
       setOtpSent(true);
-      if (data.demoCode) setDemoOtp(data.demoCode);
     } catch (err: any) {
       setError(err.message || 'Failed to send OTP');
     } finally {
@@ -160,18 +156,10 @@ export default function ForgotPasswordPage() {
           </div>
         )}
 
-        {demoOtp && !phoneResetSuccess && (
-          <div className="p-3 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl text-xs space-y-1">
-            <div className="font-bold flex items-center gap-1.5">
-              <MessageSquare className="w-4 h-4 text-amber-600" />
-              <span>Demo SMS Notification</span>
-            </div>
-            <p>
-              Your 6-digit password reset OTP is:{' '}
-              <strong className="font-mono text-sm tracking-widest bg-white px-2 py-0.5 rounded border border-amber-200">
-                {demoOtp}
-              </strong>
-            </p>
+        {method === 'PHONE' && otpSent && !phoneResetSuccess && (
+          <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>Verification code sent via SMS to your mobile number.</span>
           </div>
         )}
 

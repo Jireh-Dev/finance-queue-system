@@ -9,7 +9,6 @@ import {
   Phone,
   Hash,
   ArrowRight,
-  MessageSquare,
   CheckCircle2,
 } from 'lucide-react';
 
@@ -25,14 +24,12 @@ export default function RegisterPage() {
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
-  const [demoOtp, setDemoOtp] = useState<string | null>(null);
   const [studentId, setStudentId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const handleSendOtp = async () => {
     setError(null);
-    setDemoOtp(null);
     if (!phone.trim()) {
       setError('Please enter your Philippine mobile number (09XXXXXXXXX).');
       return;
@@ -47,7 +44,6 @@ export default function RegisterPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to send OTP');
       setOtpSent(true);
-      if (data.demoCode) setDemoOtp(data.demoCode);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -183,18 +179,10 @@ export default function RegisterPage() {
           </div>
         )}
 
-        {demoOtp && (
-          <div className="p-3 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl text-xs space-y-1">
-            <div className="font-bold flex items-center gap-1.5">
-              <MessageSquare className="w-4 h-4 text-amber-600" />
-              <span>Demo SMS Notification</span>
-            </div>
-            <p>
-              Your 6-digit registration OTP code is:{' '}
-              <strong className="font-mono text-sm tracking-widest bg-white px-2 py-0.5 rounded border border-amber-200">
-                {demoOtp}
-              </strong>
-            </p>
+        {isPhoneMode && otpSent && (
+          <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>Verification code sent via SMS to your mobile number.</span>
           </div>
         )}
 

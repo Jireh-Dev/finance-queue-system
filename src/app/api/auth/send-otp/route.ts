@@ -78,7 +78,7 @@ export async function POST(req: NextRequest) {
     const code = generateSixDigitOtp();
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5-minute expiry
 
-    await prisma.otpVerification.create({
+    const otpRecord = await prisma.otpVerification.create({
       data: {
         phone: normalizedPhone,
         codeHash: hashToken(code),
@@ -88,18 +88,19 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    const smsResult = await sendSmsOtp(normalizedPhone, code, purpose);
-    if (!smsResult.sent) {
-      return NextResponse.json(
-        { error: smsResult.error || 'Failed to send SMS OTP. Please try again.' },
-        { status: 500 }
-      );
+    try {
+      await sendSmsOtp(normalizedPhone, code, purpose);
+    } catch (smsError) {
+      await prisma.otpVerification.delete({ where: { id: otpRecord.id } }).catch(() => {});
+      const errorMessage =
+        smsError instanceof Error ? smsError.message : 'Failed to send SMS OTP. Please try again.';
+      console.error('[Send OTP SMS Failure]:', smsError);
+      return NextResponse.json({ error: errorMessage }, { status: 500 });
     }
 
     return NextResponse.json({
       success: true,
-      message: `A 6-digit verification code has been sent to ${normalizedPhone}.`,
-      ...(smsResult.demoCode ? { demoCode: smsResult.demoCode } : {}),
+      message: 'Verification code sent via SMS to your mobile number.',
     });
   } catch (error) {
     console.error('[Send OTP Error]:', error);

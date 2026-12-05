@@ -28,6 +28,17 @@ export function normalizePhPhone(input: string): string | null {
   return null;
 }
 
+/**
+ * Normalizes Philippine mobile numbers to international E.164 format (+639XXXXXXXXX).
+ * Accepts 09XXXXXXXXX, +639XXXXXXXXX, 639XXXXXXXXX, or 9XXXXXXXXX (with optional spaces/dashes).
+ * Returns null if invalid.
+ */
+export function toE164PhPhone(input: string): string | null {
+  const local = normalizePhPhone(input);
+  if (!local) return null;
+  return `+63${local.slice(1)}`;
+}
+
 export function generateSixDigitOtp(): string {
   return String(crypto.randomInt(100000, 1000000));
 }
@@ -35,49 +46,46 @@ export function generateSixDigitOtp(): string {
 export async function sendSmsOtp(
   phone: string,
   code: string,
-  purpose: OtpPurpose
-): Promise<{ sent: boolean; demoCode?: string; error?: string }> {
-  const purposeLabel =
-    purpose === 'REGISTER'
-      ? 'account registration'
-      : purpose === 'LOGIN'
-      ? 'portal sign-in'
-      : 'password reset';
+  _purpose?: OtpPurpose
+): Promise<{ sent: true }> {
+  const apiKey = process.env.TEXTBEE_API_KEY?.trim();
+  const deviceId = process.env.TEXTBEE_DEVICE_ID?.trim();
 
-  const message = `[UA Finance] Your 6-digit OTP for ${purposeLabel} is ${code}. Valid for 5 minutes. Do not share this code.`;
-
-  const apiKey = process.env.SEMAPHORE_API_KEY;
-  if (apiKey) {
-    try {
-      const params = new URLSearchParams({
-        apikey: apiKey,
-        number: phone,
-        message,
-        sendername: process.env.SEMAPHORE_SENDER_NAME || 'UAFinance',
-      });
-
-      const res = await fetch('https://api.semaphore.co/api/v4/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: params.toString(),
-      });
-
-      if (!res.ok) {
-        const text = await res.text();
-        console.error('[Semaphore SMS Error]:', res.status, text);
-        return { sent: false, error: 'Failed to send SMS via Semaphore' };
-      }
-
-      return { sent: true };
-    } catch (err) {
-      console.error('[Semaphore SMS Exception]:', err);
-      return { sent: false, error: 'SMS gateway request failed' };
-    }
+  if (!apiKey || !deviceId) {
+    throw new Error('SMS gateway is not configured (missing TEXTBEE_API_KEY or TEXTBEE_DEVICE_ID).');
   }
 
-  // Demo / Presentation Mode when SEMAPHORE_API_KEY is not configured
-  console.log(`[Demo SMS OTP] To: ${phone} | Purpose: ${purpose} | Code: ${code}`);
-  return { sent: true, demoCode: code };
+  const recipient = toE164PhPhone(phone);
+  if (!recipient) {
+    throw new Error('Invalid Philippine mobile number for SMS delivery.');
+  }
+
+  const message = `Your UA Finance Portal verification code is ${code}. Valid for 5 minutes.`;
+
+  const res = await fetch(
+    `https://api.textbee.dev/api/v1/gateway/devices/${encodeURIComponent(deviceId)}/send-sms`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        recipients: [recipient],
+        message,
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    console.error('[TextBee SMS Error]:', res.status, text);
+    throw new Error(
+      `Failed to send SMS via TextBee (HTTP ${res.status})${text ? `: ${text}` : ''}`
+    );
+  }
+
+  return { sent: true };
 }
 
 /**
