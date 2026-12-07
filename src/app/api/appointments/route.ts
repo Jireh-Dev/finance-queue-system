@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import prisma from '@/lib/db';
+import prisma, { getSafeErrorDetails } from '@/lib/db';
 import { getSession } from '@/lib/auth';
 import { generateCSPRNGToken } from '@/lib/security';
 import { createAuditLog } from '@/lib/audit';
@@ -317,9 +317,20 @@ export async function POST(req: NextRequest) {
         { status: 409 }
       );
     }
-    console.error('Create appointment error:', error);
+    if (error?.code === 'P2034') {
+      return NextResponse.json(
+        { error: 'The selected slot was updated concurrently. Please try booking again.' },
+        { status: 409 }
+      );
+    }
+    const safeErr = getSafeErrorDetails(error);
+    console.error('[Create Appointment Error]:', safeErr);
     return NextResponse.json(
-      { error: 'Failed to create appointment' },
+      {
+        error: 'Failed to create appointment',
+        code: safeErr.code,
+        details: safeErr.details,
+      },
       { status: 500 }
     );
   }

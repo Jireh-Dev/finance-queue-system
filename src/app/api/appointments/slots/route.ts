@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { MAX_SLOT_CAPACITY } from '@/lib/constants';
+import { getSafeErrorDetails } from '@/lib/db';
 import { getTodayPHTDateString } from '@/lib/date-utils';
 import { getDateSlotAvailability } from '@/lib/schedule';
 
@@ -29,8 +30,16 @@ export async function GET(req: NextRequest) {
       closedReason: availability.closedReason,
       slots: availability.slots,
     });
-  } catch (error) {
-    console.error('[Slot Capacity Error]:', error);
-    return NextResponse.json({ error: 'Failed to retrieve slot availability' }, { status: 500 });
+  } catch (error: unknown) {
+    const safeErr = getSafeErrorDetails(error);
+    console.error('[Slot Capacity Error]:', safeErr);
+    return NextResponse.json(
+      {
+        error: 'Failed to retrieve slot availability',
+        code: safeErr.code,
+        details: safeErr.details,
+      },
+      { status: 500 }
+    );
   }
 }
