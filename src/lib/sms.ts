@@ -73,6 +73,7 @@ export async function sendSmsOtp(
       body: JSON.stringify({
         recipients: [recipient],
         message,
+        simSlotIndex: 0,
       }),
     }
   );
