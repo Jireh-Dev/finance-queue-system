@@ -7,6 +7,13 @@ export const PHT_OFFSET_MS = 8 * 60 * 60 * 1000;
  * accurately reflect the current Philippine calendar day, rather than the previous day.
  */
 export function getPHTDayRange(dateInput?: Date | string | number): { startOfDay: Date; endOfDay: Date } {
+  if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())) {
+    const [y, m, d] = dateInput.trim().split('-').map(Number);
+    const startOfDay = new Date(Date.UTC(y, m - 1, d) - PHT_OFFSET_MS);
+    const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
+    return { startOfDay, endOfDay };
+  }
+
   const baseDate = dateInput ? new Date(dateInput) : new Date();
   // Shift to PHT representation
   const phtDate = new Date(baseDate.getTime() + PHT_OFFSET_MS);
@@ -15,14 +22,10 @@ export function getPHTDayRange(dateInput?: Date | string | number): { startOfDay
   const phtDay = phtDate.getUTCDate();
 
   // Convert PHT midnight back to UTC Date
-  const startOfDay = new Date(Date.UTC(phtYear, phtMonth, pDayOrDate(phtDay)) - PHT_OFFSET_MS);
+  const startOfDay = new Date(Date.UTC(phtYear, phtMonth, phtDay) - PHT_OFFSET_MS);
   const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
 
   return { startOfDay, endOfDay };
-}
-
-function pDayOrDate(val: number): number {
-  return val;
 }
 
 export interface PHTTimeSlotWindow {
@@ -65,15 +68,62 @@ export function getPHTSlotWindow(appointmentDate: Date | string | number, timeSl
 }
 
 /**
- * Returns today's calendar date as YYYY-MM-DD in Asia/Manila (PHT, UTC+8),
- * avoiding the midnight–8:00 AM PHT off-by-one-day bug when using UTC toISOString().
+ * Formats a Date, timestamp, or YYYY-MM-DD string as YYYY-MM-DD in Asia/Manila (PHT, UTC+8).
  */
-export function getTodayPHTDateString(): string {
-  const pht = new Date(Date.now() + PHT_OFFSET_MS);
+export function getPHTDateKey(dateInput: Date | string | number = new Date()): string {
+  if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())) {
+    return dateInput.trim();
+  }
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (isNaN(d.getTime())) {
+    return getTodayPHTDateString();
+  }
+  try {
+    const formatted = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Manila',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(d);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) {
+      return formatted;
+    }
+  } catch {
+    // Fallback below if Intl timeZone is unavailable
+  }
+  const pht = new Date(d.getTime() + PHT_OFFSET_MS);
   const year = pht.getUTCFullYear();
   const month = String(pht.getUTCMonth() + 1).padStart(2, '0');
   const day = String(pht.getUTCDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+/**
+ * Returns today's calendar date as YYYY-MM-DD in Asia/Manila (PHT, UTC+8),
+ * avoiding the midnight–8:00 AM PHT off-by-one-day bug when using UTC toISOString().
+ */
+export function getTodayPHTDateString(now: Date = new Date()): string {
+  return getPHTDateKey(now);
+}
+
+/**
+ * Returns true if the given appointment date and slot's start time have already passed in Asia/Manila (PHT).
+ */
+export function isPHTSlotPast(
+  dateInput: Date | string | number,
+  timeSlot: string,
+  now: Date = new Date()
+): boolean {
+  const dateKey = getPHTDateKey(dateInput);
+  const todayPHT = getTodayPHTDateString(now);
+
+  if (dateKey < todayPHT) return true;
+  if (dateKey > todayPHT) return false;
+
+  const slotWindow = getPHTSlotWindow(dateKey, timeSlot);
+  if (!slotWindow) return false;
+
+  return now.getTime() >= slotWindow.startTime.getTime();
 }
 
 

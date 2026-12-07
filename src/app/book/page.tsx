@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -16,7 +16,7 @@ import {
   Shield,
 } from 'lucide-react';
 import { FINANCE_PURPOSES, TIME_SLOTS, getDisplayReferenceNumber } from '@/lib/constants';
-import { getTodayPHTDateString } from '@/lib/date-utils';
+import { getTodayPHTDateString, isPHTSlotPast } from '@/lib/date-utils';
 import QRModal from '@/components/QRModal';
 
 export default function BookAppointmentPage() {
@@ -28,7 +28,8 @@ export default function BookAppointmentPage() {
   const [selectedPurposes, setSelectedPurposes] = useState<string[]>([]);
   const [customPurpose, setCustomPurpose] = useState('');
   const [appointmentDate, setAppointmentDate] = useState(() => getTodayPHTDateString());
-  const [timeSlot, setTimeSlot] = useState(TIME_SLOTS[3]); // 09:00 AM - 09:30 AM
+  const [timeSlot, setTimeSlot] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Slot Capacity Tracking
   const [slotList, setSlotList] = useState<Array<{ slot: string; bookedCount: number; maxCapacity: number; availableSlots: number; isFull: boolean; isClosed?: boolean; isPast?: boolean; reason?: string | null }>>([]);
@@ -42,31 +43,102 @@ export default function BookAppointmentPage() {
   const [createdAppointment, setCreatedAppointment] = useState<any>(null);
   const [showQRModal, setShowQRModal] = useState(false);
 
-  // Fetch slot availability when appointmentDate changes
-  useEffect(() => {
-    if (!appointmentDate) return;
-    setLoadingSlots(true);
+  const fetchSlots = useCallback(
+    async (showLoading = true) => {
+      if (!appointmentDate) return;
+      if (showLoading) setLoadingSlots(true);
 
-    fetch(`/api/appointments/slots?date=${appointmentDate}`, { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data && data.slots) {
-          setSlotList(data.slots);
-          setIsDateClosed(Boolean(data.isDateClosed));
-          setClosedReason(data.closedReason || null);
-
-          const current = data.slots.find((s: any) => s.slot === timeSlot);
-          if (!current || current.isFull || current.isClosed || current.isPast) {
-            const firstAvailable = data.slots.find((s: any) => !s.isFull && !s.isClosed && !s.isPast);
-            if (firstAvailable) {
-              setTimeSlot(firstAvailable.slot);
-            }
+      try {
+        const res = await fetch(`/api/appointments/slots?date=${encodeURIComponent(appointmentDate)}`, {
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.slots) {
+            setSlotList(data.slots);
+            setIsDateClosed(Boolean(data.isDateClosed));
+            setClosedReason(data.closedReason || null);
           }
         }
-      })
-      .catch((err) => console.error('Error fetching slot capacities:', err))
-      .finally(() => setLoadingSlots(false));
-  }, [appointmentDate]);
+      } catch (err) {
+        console.error('Error fetching slot capacities:', err);
+      } finally {
+        if (showLoading) setLoadingSlots(false);
+      }
+    },
+    [appointmentDate]
+  );
+
+  // Fetch slot availability when appointmentDate changes
+  useEffect(() => {
+    setNowMs(Date.now());
+    fetchSlots(true);
+  }, [fetchSlots]);
+
+  // Periodically re-evaluate current PHT time & availability every 30s while /book is open
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+      fetchSlots(false);
+    }, 30000);
+    return () => clearInterval(interval);
+  }, [fetchSlots]);
+
+  const effectiveSlots = useMemo(() => {
+    const now = new Date(nowMs);
+    const sourceSlots =
+      slotList.length > 0
+        ? slotList
+        : TIME_SLOTS.map((slot) => ({
+            slot,
+            bookedCount: 0,
+            maxCapacity: 10,
+            availableSlots: 10,
+            isFull: false,
+            isClosed: false,
+            isPast: false,
+          }));
+
+    return sourceSlots.map((info) => {
+      const isPast = Boolean(info.isPast) || isPHTSlotPast(appointmentDate, info.slot, now);
+      return {
+        ...info,
+        isPast,
+        availableSlots: isPast || info.isClosed ? 0 : info.availableSlots,
+      };
+    });
+  }, [slotList, appointmentDate, nowMs]);
+
+  const allSlotsUnavailable =
+    !isDateClosed &&
+    effectiveSlots.length > 0 &&
+    effectiveSlots.every((s) => s.isFull || s.isClosed || s.isPast);
+
+  const allSlotsPassed =
+    !isDateClosed &&
+    effectiveSlots.length > 0 &&
+    effectiveSlots.every((s) => s.isPast);
+
+  // Auto-select first available slot (or clear selection if all slots are unavailable/passed)
+  useEffect(() => {
+    if (isDateClosed) {
+      if (timeSlot) setTimeSlot('');
+      return;
+    }
+
+    const current = effectiveSlots.find((s) => s.slot === timeSlot);
+    if (!current || current.isFull || current.isClosed || current.isPast) {
+      const firstAvailable = effectiveSlots.find(
+        (s) => !s.isFull && !s.isClosed && !s.isPast
+      );
+      const nextSlot = firstAvailable ? firstAvailable.slot : '';
+      if (nextSlot !== timeSlot) {
+        setTimeSlot(nextSlot);
+      }
+    }
+  }, [effectiveSlots, isDateClosed, timeSlot]);
+
+  const todayPHT = getTodayPHTDateString(new Date(nowMs));
 
   useEffect(() => {
     fetch('/api/auth/me')
@@ -116,8 +188,13 @@ export default function BookAppointmentPage() {
       return;
     }
 
-    const selectedInfo = slotList.find((s) => s.slot === timeSlot);
-    if (!selectedInfo || selectedInfo.isFull || selectedInfo.isClosed || selectedInfo.isPast) {
+    if (allSlotsPassed) {
+      setError('All time slots for today have already passed. Please choose a future date.');
+      return;
+    }
+
+    const selectedInfo = effectiveSlots.find((s) => s.slot === timeSlot);
+    if (!timeSlot || !selectedInfo || selectedInfo.isFull || selectedInfo.isClosed || selectedInfo.isPast) {
       setError('Please select an available time slot.');
       return;
     }
@@ -223,6 +300,7 @@ export default function BookAppointmentPage() {
                 <span className="text-slate-500 font-medium">Date:</span>
                 <span className="font-heading font-bold text-ua-blue">
                   {new Date(createdAppointment.appointmentDate).toLocaleDateString('en-US', {
+                    timeZone: 'Asia/Manila',
                     weekday: 'short',
                     month: 'short',
                     day: 'numeric',
@@ -368,7 +446,7 @@ export default function BookAppointmentPage() {
                   <input
                     type="date"
                     required
-                    min={getTodayPHTDateString()}
+                    min={todayPHT}
                     value={appointmentDate}
                     onChange={(e) => setAppointmentDate(e.target.value)}
                     className="min-h-[44px] w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-ua-blue font-medium"
@@ -402,66 +480,70 @@ export default function BookAppointmentPage() {
                     </span>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                    {(slotList.length > 0
-                      ? slotList
-                      : TIME_SLOTS.map((slot) => ({
-                          slot,
-                          bookedCount: 0,
-                          maxCapacity: 10,
-                          availableSlots: 10,
-                          isFull: false,
-                          isClosed: false,
-                          isPast: false,
-                        }))
-                    ).map((info) => {
-                      const slot = info.slot;
-                      const isUnavailable = info.isFull || info.isClosed || info.isPast;
-                      const available = info.availableSlots ?? 10;
-                      const max = info.maxCapacity ?? 10;
+                  <div className="space-y-3">
+                    {allSlotsUnavailable && (
+                      <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>
+                          {allSlotsPassed
+                            ? 'All appointment time slots for today have already passed (Asia/Manila time). Please choose a future date.'
+                            : 'All appointment time slots for this date are currently full or closed. Please choose another date.'}
+                        </span>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      {effectiveSlots.map((info) => {
+                        const slot = info.slot;
+                        const isUnavailable = info.isFull || info.isClosed || info.isPast;
+                        const available = info.availableSlots ?? 10;
+                        const max = info.maxCapacity ?? 10;
 
-                      return (
-                        <button
-                          key={slot}
-                          type="button"
-                          disabled={isUnavailable}
-                          onClick={() => setTimeSlot(slot)}
-                          className={`min-h-[56px] py-2.5 px-3 rounded-xl border text-xs font-heading font-bold text-center transition flex flex-col items-center justify-center gap-1 ${
-                            isUnavailable
-                              ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-60'
-                              : timeSlot === slot
-                              ? 'bg-ua-blue text-white border-ua-blue shadow-md ring-2 ring-ua-blue/30 cursor-pointer'
-                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 cursor-pointer'
-                          }`}
-                        >
-                          <span className="text-[12px]">{slot}</span>
-                          {/* Availability Pill */}
-                          <span
-                            className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
-                              info.isPast
-                                ? 'bg-slate-200 text-slate-500 font-bold'
-                                : info.isClosed
-                                ? 'bg-slate-200 text-slate-600 font-bold'
-                                : info.isFull
-                                ? 'bg-rose-100 text-rose-700 font-bold'
+                        return (
+                          <button
+                            key={slot}
+                            type="button"
+                            disabled={isUnavailable}
+                            aria-disabled={isUnavailable}
+                            onClick={() => {
+                              if (!isUnavailable) setTimeSlot(slot);
+                            }}
+                            className={`min-h-[56px] py-2.5 px-3 rounded-xl border text-xs font-heading font-bold text-center transition flex flex-col items-center justify-center gap-1 ${
+                              isUnavailable
+                                ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-50'
                                 : timeSlot === slot
-                                ? 'bg-blue-900/60 text-ua-gold-light'
-                                : available <= 3
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-emerald-50 text-emerald-700'
+                                ? 'bg-ua-blue text-white border-ua-blue shadow-md ring-2 ring-ua-blue/30 cursor-pointer'
+                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 cursor-pointer'
                             }`}
                           >
-                            {info.isPast
-                              ? 'Time Passed'
-                              : info.isClosed
-                              ? 'Closed'
-                              : info.isFull
-                              ? 'Full (0 left)'
-                              : `${available}/${max} slots left`}
-                          </span>
-                        </button>
-                      );
-                    })}
+                            <span className="text-[12px]">{slot}</span>
+                            {/* Availability Pill */}
+                            <span
+                              className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
+                                info.isPast
+                                  ? 'bg-slate-200 text-slate-500 font-bold'
+                                  : info.isClosed
+                                  ? 'bg-slate-200 text-slate-600 font-bold'
+                                  : info.isFull
+                                  ? 'bg-rose-100 text-rose-700 font-bold'
+                                  : timeSlot === slot
+                                  ? 'bg-blue-900/60 text-ua-gold-light'
+                                  : available <= 3
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-emerald-50 text-emerald-700'
+                              }`}
+                            >
+                              {info.isPast
+                                ? 'Time Passed'
+                                : info.isClosed
+                                ? 'Closed'
+                                : info.isFull
+                                ? 'Full (0 left)'
+                                : `${available}/${max} slots left`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
@@ -474,8 +556,8 @@ export default function BookAppointmentPage() {
                 </div>
                 <button
                   type="submit"
-                  disabled={submitting}
-                  className="min-h-[44px] w-full sm:w-auto px-8 py-3.5 bg-ua-blue hover:bg-ua-blue-light disabled:opacity-50 text-white font-heading font-bold text-sm rounded-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer"
+                  disabled={submitting || isDateClosed || !timeSlot || allSlotsUnavailable}
+                  className="min-h-[44px] w-full sm:w-auto px-8 py-3.5 bg-ua-blue hover:bg-ua-blue-light disabled:opacity-50 disabled:cursor-not-allowed text-white font-heading font-bold text-sm rounded-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {submitting ? (
                     <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -524,7 +606,8 @@ export default function BookAppointmentPage() {
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-500">Date:</span>
                   <span className="font-bold text-ua-blue">
-                    {new Date(appointmentDate).toLocaleDateString('en-US', {
+                    {new Date(`${appointmentDate}T00:00:00+08:00`).toLocaleDateString('en-US', {
+                      timeZone: 'Asia/Manila',
                       weekday: 'short',
                       month: 'short',
                       day: 'numeric',

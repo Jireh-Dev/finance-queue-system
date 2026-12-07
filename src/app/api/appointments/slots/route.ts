@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { MAX_SLOT_CAPACITY } from '@/lib/constants';
+import { getTodayPHTDateString } from '@/lib/date-utils';
 import { getDateSlotAvailability } from '@/lib/schedule';
 
 export const dynamic = 'force-dynamic';
@@ -22,6 +23,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       date: dateStr,
+      todayPHT: getTodayPHTDateString(),
       maxCapacity: MAX_SLOT_CAPACITY,
       isDateClosed: availability.isDateClosed,
       closedReason: availability.closedReason,

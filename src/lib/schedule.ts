@@ -1,6 +1,6 @@
 import prisma from '@/lib/db';
 import { TIME_SLOTS, MAX_SLOT_CAPACITY } from '@/lib/constants';
-import { getPHTDayRange, getPHTSlotWindow, getTodayPHTDateString } from '@/lib/date-utils';
+import { getPHTDateKey, getPHTDayRange, isPHTSlotPast } from '@/lib/date-utils';
 
 export interface EffectiveSlotInfo {
   slot: string;
@@ -66,12 +66,7 @@ export async function ensureDefaultTimeSlots() {
 }
 
 export function formatPHTDateKey(dateInput: Date | string): string {
-  const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
-  const pht = new Date(d.getTime() + 8 * 60 * 60 * 1000);
-  const year = pht.getUTCFullYear();
-  const month = String(pht.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(pht.getUTCDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getPHTDateKey(dateInput);
 }
 
 export async function getDateSlotAvailability(dateStr: string): Promise<{
@@ -82,9 +77,8 @@ export async function getDateSlotAvailability(dateStr: string): Promise<{
 }> {
   await ensureDefaultTimeSlots();
 
-  const selectedDate = new Date(dateStr);
-  const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : formatPHTDateKey(selectedDate);
-  const { startOfDay, endOfDay } = getPHTDayRange(selectedDate);
+  const dateKey = getPHTDateKey(dateStr);
+  const { startOfDay, endOfDay } = getPHTDayRange(dateKey);
 
   const [slotConfigs, overrides, activeAppointments] = await Promise.all([
     prisma.timeSlotConfig.findMany({
@@ -121,16 +115,12 @@ export async function getDateSlotAvailability(dateStr: string): Promise<{
     overrides.filter((o) => o.timeSlot !== 'ALL').map((o) => [o.timeSlot, o])
   );
 
-  const todayPHT = getTodayPHTDateString();
-  const isTodayPHT = dateKey === todayPHT;
-  const isPastDate = dateKey < todayPHT;
   const now = new Date();
 
   const slots: EffectiveSlotInfo[] = slotConfigs.map((cfg) => {
     const slotOverride = overrideMap.get(cfg.slot);
     const isClosed = isDateClosed || Boolean(slotOverride?.isClosed);
-    const slotWindow = getPHTSlotWindow(selectedDate, cfg.slot);
-    const isPast = isPastDate || (isTodayPHT && Boolean(slotWindow && now >= slotWindow.startTime));
+    const isPast = isPHTSlotPast(dateKey, cfg.slot, now);
     const maxCapacity = slotOverride?.maxCapacity ?? cfg.maxCapacity;
     const bookedCount = slotCounts[cfg.slot] || 0;
     const availableSlots = isClosed || isPast ? 0 : Math.max(0, maxCapacity - bookedCount);

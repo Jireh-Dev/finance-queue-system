@@ -7,8 +7,8 @@ import { createAppointmentSchema, formatZodError } from '@/lib/validations';
 import { broadcastQueueUpdate } from '@/lib/events';
 import { sendQueueNotification } from '@/lib/notifications';
 import { MAX_SLOT_CAPACITY, getDisplayReferenceNumber } from '@/lib/constants';
-import { getPHTDayRange, getPHTSlotWindow } from '@/lib/date-utils';
-import { getDateSlotAvailability, formatPHTDateKey, expireStaleAppointments } from '@/lib/schedule';
+import { getPHTDateKey, getPHTDayRange, getPHTSlotWindow, getTodayPHTDateString, isPHTSlotPast } from '@/lib/date-utils';
+import { getDateSlotAvailability, expireStaleAppointments } from '@/lib/schedule';
 import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';
@@ -125,8 +125,8 @@ export async function POST(req: NextRequest) {
         : purpose!;
 
     const apptDate = new Date(appointmentDate);
-    const { startOfDay: startOfToday } = getPHTDayRange();
-    if (apptDate < startOfToday) {
+    const dateKey = getPHTDateKey(appointmentDate);
+    if (dateKey < getTodayPHTDateString()) {
       return NextResponse.json(
         { error: 'Cannot book appointments for past dates' },
         { status: 400 }
@@ -134,9 +134,6 @@ export async function POST(req: NextRequest) {
     }
 
     // Dynamic Schedule & Capacity Check
-    const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(appointmentDate)
-      ? appointmentDate
-      : formatPHTDateKey(apptDate);
     const availability = await getDateSlotAvailability(dateKey);
 
     if (availability.isDateClosed) {
@@ -173,8 +170,8 @@ export async function POST(req: NextRequest) {
     }
 
     // Reject booking for a slot whose start time has already passed in PHT
-    const slotWindow = getPHTSlotWindow(apptDate, timeSlot);
-    if (slotWindow && new Date() >= slotWindow.startTime) {
+    const slotWindow = getPHTSlotWindow(dateKey, timeSlot);
+    if (isPHTSlotPast(dateKey, timeSlot)) {
       return NextResponse.json(
         { error: `The time slot "${timeSlot}" has already passed for this date.` },
         { status: 400 }

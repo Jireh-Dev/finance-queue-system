@@ -24,7 +24,7 @@ import {
 import StatusBadge from '@/components/StatusBadge';
 import QRModal from '@/components/QRModal';
 import { TIME_SLOTS, getDisplayReferenceNumber } from '@/lib/constants';
-import { getTodayPHTDateString } from '@/lib/date-utils';
+import { getTodayPHTDateString, isPHTSlotPast } from '@/lib/date-utils';
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -40,7 +40,7 @@ export default function DashboardPage() {
     appointment: any;
   } | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState('');
-  const [rescheduleSlot, setRescheduleSlot] = useState(TIME_SLOTS[0]);
+  const [rescheduleSlot, setRescheduleSlot] = useState('');
   const [cancelReason, setCancelReason] = useState('');
   const [submittingAction, setSubmittingAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -94,14 +94,19 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (actionModal?.type !== 'RESCHEDULE' || !rescheduleDate) return;
-    fetch(`/api/appointments/slots?date=${rescheduleDate}`, { cache: 'no-store' })
+    fetch(`/api/appointments/slots?date=${encodeURIComponent(rescheduleDate)}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.slots) {
-          setRescheduleSlots(data.slots);
+          const now = new Date();
+          const normalizedSlots = data.slots.map((s: any) => ({
+            ...s,
+            isPast: Boolean(s.isPast) || isPHTSlotPast(rescheduleDate, s.slot, now),
+          }));
+          setRescheduleSlots(normalizedSlots);
           setRescheduleDateClosed(Boolean(data.isDateClosed));
-          const firstAvail = data.slots.find((s: any) => !s.isFull && !s.isClosed && !s.isPast);
-          if (firstAvail) setRescheduleSlot(firstAvail.slot);
+          const firstAvail = normalizedSlots.find((s: any) => !s.isFull && !s.isClosed && !s.isPast);
+          setRescheduleSlot(firstAvail ? firstAvail.slot : '');
         }
       })
       .catch(() => {});
@@ -686,6 +691,11 @@ export default function DashboardPage() {
                         onChange={(e) => setRescheduleSlot(e.target.value)}
                         className="min-h-[44px] w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:ring-2 focus:ring-ua-blue font-medium"
                       >
+                        {!rescheduleSlot && (
+                          <option value="" disabled>
+                            No available slots for this date
+                          </option>
+                        )}
                         {(rescheduleSlots.length > 0
                           ? rescheduleSlots
                           : TIME_SLOTS.map((slot) => ({
@@ -693,23 +703,27 @@ export default function DashboardPage() {
                               availableSlots: 10,
                               isFull: false,
                               isClosed: false,
+                              isPast: isPHTSlotPast(rescheduleDate, slot),
                             }))
-                        ).map((s: any) => (
-                          <option
-                            key={s.slot}
-                            value={s.slot}
-                            disabled={s.isFull || s.isClosed || s.isPast}
-                          >
-                            {s.slot}{' '}
-                            {s.isPast
-                              ? '(Time Passed)'
-                              : s.isClosed
-                              ? '(Closed)'
-                              : s.isFull
-                              ? '(Full)'
-                              : `(${s.availableSlots} left)`}
-                          </option>
-                        ))}
+                        ).map((s: any) => {
+                          const isPast = Boolean(s.isPast) || isPHTSlotPast(rescheduleDate, s.slot);
+                          return (
+                            <option
+                              key={s.slot}
+                              value={s.slot}
+                              disabled={s.isFull || s.isClosed || isPast}
+                            >
+                              {s.slot}{' '}
+                              {isPast
+                                ? '(Time Passed)'
+                                : s.isClosed
+                                ? '(Closed)'
+                                : s.isFull
+                                ? '(Full)'
+                                : `(${s.availableSlots} left)`}
+                            </option>
+                          );
+                        })}
                       </select>
                     )}
                     <p className="text-[11px] text-slate-500 mt-1.5">
@@ -729,8 +743,11 @@ export default function DashboardPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={submittingAction}
-                  className={`min-h-[44px] flex-1 py-2 px-3 text-white font-heading font-bold text-xs rounded-xl shadow transition cursor-pointer ${
+                  disabled={
+                    submittingAction ||
+                    (actionModal.type === 'RESCHEDULE' && (rescheduleDateClosed || !rescheduleSlot))
+                  }
+                  className={`min-h-[44px] flex-1 py-2 px-3 text-white font-heading font-bold text-xs rounded-xl shadow transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                     actionModal.type === 'CANCEL'
                       ? 'bg-ua-red hover:bg-red-700'
                       : 'bg-ua-blue hover:bg-ua-blue-light'

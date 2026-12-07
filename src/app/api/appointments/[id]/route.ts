@@ -6,8 +6,8 @@ import { updateAppointmentSchema, formatZodError } from '@/lib/validations';
 import { broadcastQueueUpdate } from '@/lib/events';
 import { sendQueueNotification } from '@/lib/notifications';
 import { generateCSPRNGToken } from '@/lib/security';
-import { getPHTDayRange, getPHTSlotWindow } from '@/lib/date-utils';
-import { getDateSlotAvailability, formatPHTDateKey } from '@/lib/schedule';
+import { getPHTDateKey, getPHTDayRange, getPHTSlotWindow, getTodayPHTDateString, isPHTSlotPast } from '@/lib/date-utils';
+import { getDateSlotAvailability } from '@/lib/schedule';
 import { MAX_SLOT_CAPACITY, getDisplayReferenceNumber } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
@@ -142,17 +142,14 @@ export async function PATCH(
       }
 
       const newApptDate = new Date(appointmentDate);
-      const { startOfDay: startOfToday } = getPHTDayRange();
-      if (newApptDate < startOfToday) {
+      const dateKey = getPHTDateKey(appointmentDate);
+      if (dateKey < getTodayPHTDateString()) {
         return NextResponse.json(
           { error: 'Cannot reschedule to a past date' },
           { status: 400 }
         );
       }
 
-      const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(appointmentDate)
-        ? appointmentDate
-        : formatPHTDateKey(newApptDate);
       const availability = await getDateSlotAvailability(dateKey);
       if (availability.isDateClosed) {
         return NextResponse.json(
@@ -186,8 +183,8 @@ export async function PATCH(
         );
       }
 
-      const slotWindow = getPHTSlotWindow(newApptDate, timeSlot);
-      if (slotWindow && new Date() >= slotWindow.startTime) {
+      const slotWindow = getPHTSlotWindow(dateKey, timeSlot);
+      if (isPHTSlotPast(dateKey, timeSlot)) {
         return NextResponse.json(
           { error: `The time slot "${timeSlot}" has already passed for this date.` },
           { status: 400 }
