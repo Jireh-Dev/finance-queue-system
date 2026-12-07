@@ -1,4 +1,4 @@
-import prisma from '@/lib/db';
+import prisma, { getSafeErrorDetails } from '@/lib/db';
 import { createAuditLog } from '@/lib/audit';
 import { broadcastQueueUpdate } from '@/lib/events';
 import { getPHTDayRange, getPHTSlotWindow } from '@/lib/date-utils';
@@ -270,40 +270,48 @@ export async function processQrCheckIn(params: {
       };
     }
 
-    // Atomic Check-In using PHT day range
+    // Atomic Check-In using PHT day range (PgBouncer-safe optimistic update loop)
     const { startOfDay, endOfDay } = getPHTDayRange(now);
 
-    const { updated, nextQueueNumber } = await prisma.$transaction(
-      async (tx) => {
-        const fresh = await tx.appointment.findUnique({
+    let updated: any = null;
+    let nextQueueNumber = 101;
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const highestToday = await prisma.appointment.findFirst({
+        where: {
+          OR: [
+            { appointmentDate: { gte: startOfDay, lt: endOfDay } },
+            { checkInTime: { gte: startOfDay, lt: endOfDay } },
+          ],
+          queueNumber: { not: null },
+        },
+        orderBy: { queueNumber: 'desc' },
+        select: { queueNumber: true },
+      });
+
+      const nextNum = (highestToday?.queueNumber ?? 100) + 1;
+      const checkInNow = new Date();
+
+      const claimed = await prisma.appointment.updateMany({
+        where: {
+          id: appointment.id,
+          status: 'CONFIRMED',
+          isUsed: false,
+        },
+        data: {
+          status: 'CHECKED_IN',
+          isUsed: true,
+          usedAt: checkInNow,
+          queueNumber: nextNum,
+          checkInTime: checkInNow,
+          counterName: counterName || appointment.counterName || null,
+        },
+      });
+
+      if (claimed.count === 1) {
+        nextQueueNumber = nextNum;
+        updated = await prisma.appointment.findUnique({
           where: { id: appointment.id },
-        });
-
-        if (!fresh || fresh.isUsed || fresh.status !== 'CONFIRMED') {
-          throw new Error(`APPOINTMENT_STATE_INVALID:${fresh?.status || 'UNKNOWN'}`);
-        }
-
-        const highestToday = await tx.appointment.findFirst({
-          where: {
-            appointmentDate: { gte: startOfDay, lt: endOfDay },
-            queueNumber: { not: null },
-          },
-          orderBy: { queueNumber: 'desc' },
-          select: { queueNumber: true },
-        });
-
-        const nextNum = (highestToday?.queueNumber ?? 100) + 1;
-
-        const updatedAppt = await tx.appointment.update({
-          where: { id: appointment.id },
-          data: {
-            status: 'CHECKED_IN',
-            isUsed: true,
-            usedAt: new Date(),
-            queueNumber: nextNum,
-            checkInTime: new Date(),
-            counterName: counterName || appointment.counterName || null,
-          },
           include: {
             user: {
               select: {
@@ -316,11 +324,22 @@ export async function processQrCheckIn(params: {
             },
           },
         });
+        break;
+      }
 
-        return { updated: updatedAppt, nextQueueNumber: nextNum };
-      },
-      { isolationLevel: 'Serializable' }
-    );
+      const fresh = await prisma.appointment.findUnique({
+        where: { id: appointment.id },
+        select: { status: true, isUsed: true },
+      });
+
+      if (!fresh || fresh.isUsed || fresh.status !== 'CONFIRMED') {
+        throw new Error(`APPOINTMENT_STATE_INVALID:${fresh?.status || 'UNKNOWN'}`);
+      }
+    }
+
+    if (!updated) {
+      throw new Error('CHECKIN_CONFLICT');
+    }
 
     await createAuditLog({
       userId: session.id,
@@ -370,13 +389,28 @@ export async function processQrCheckIn(params: {
       };
     }
 
-    console.error('[QR Check-In Error]:', error);
+    if (error?.message === 'CHECKIN_CONFLICT') {
+      return {
+        ok: false,
+        status: 409,
+        body: {
+          success: false,
+          code: 'CHECKIN_CONFLICT',
+          error: 'Check-in encountered a concurrent update. Please scan the QR code again.',
+        },
+      };
+    }
+
+    const safeErr = getSafeErrorDetails(error);
+    console.error('[QR Check-In Error]:', safeErr);
     return {
       ok: false,
       status: 500,
       body: {
         success: false,
+        code: safeErr.code,
         error: 'An unexpected error occurred while validating the QR ticket.',
+        details: safeErr.details,
       },
     };
   }

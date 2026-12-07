@@ -12,10 +12,23 @@ async function getQueueSnapshot() {
   // Strictly omit user, studentId, email, fullName, and phone numbers.
   const todayAppointments = await prisma.appointment.findMany({
     where: {
-      appointmentDate: {
-        gte: startOfDay,
-        lt: endOfDay,
-      },
+      OR: [
+        {
+          appointmentDate: {
+            gte: startOfDay,
+            lt: endOfDay,
+          },
+        },
+        {
+          checkInTime: {
+            gte: startOfDay,
+            lt: endOfDay,
+          },
+          status: {
+            in: ['CHECKED_IN', 'SERVING', 'COMPLETED'],
+          },
+        },
+      ],
     },
     select: {
       id: true,

@@ -89,39 +89,70 @@ export async function POST(req: NextRequest) {
 
     const { startOfDay, endOfDay } = getPHTDayRange();
 
-    const { updated, nextQueueNumber } = await prisma.$transaction(
-      async (tx) => {
-        const highestToday = await tx.appointment.findFirst({
-          where: {
-            appointmentDate: { gte: startOfDay, lt: endOfDay },
-            queueNumber: { not: null },
-          },
-          orderBy: { queueNumber: 'desc' },
-          select: { queueNumber: true },
-        });
+    let updated: any = null;
+    let nextQueueNumber = 101;
 
-        const nextNum = (highestToday?.queueNumber ?? 100) + 1;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const highestToday = await prisma.appointment.findFirst({
+        where: {
+          OR: [
+            { appointmentDate: { gte: startOfDay, lt: endOfDay } },
+            { checkInTime: { gte: startOfDay, lt: endOfDay } },
+          ],
+          queueNumber: { not: null },
+        },
+        orderBy: { queueNumber: 'desc' },
+        select: { queueNumber: true },
+      });
 
-        const updatedAppt = await tx.appointment.update({
+      const nextNum = (highestToday?.queueNumber ?? 100) + 1;
+      const checkInNow = new Date();
+
+      const claimed = await prisma.appointment.updateMany({
+        where: {
+          id: appointment.id,
+          status: 'CONFIRMED',
+        },
+        data: {
+          status: 'CHECKED_IN',
+          isUsed: true,
+          usedAt: checkInNow,
+          queueNumber: nextNum,
+          checkInTime: checkInNow,
+          counterName: counterName || 'Window 1 - Cashier',
+          remarks: reason
+            ? `${appointment.remarks ? appointment.remarks + ' | ' : ''}Manual check-in override: ${reason}`
+            : appointment.remarks,
+        },
+      });
+
+      if (claimed.count === 1) {
+        nextQueueNumber = nextNum;
+        updated = await prisma.appointment.findUnique({
           where: { id: appointment.id },
-          data: {
-            status: 'CHECKED_IN',
-            isUsed: true,
-            usedAt: new Date(),
-            queueNumber: nextNum,
-            checkInTime: new Date(),
-            counterName: counterName || 'Window 1 - Cashier',
-            remarks: reason
-              ? `${appointment.remarks ? appointment.remarks + ' | ' : ''}Manual check-in override: ${reason}`
-              : appointment.remarks,
-          },
           include: { user: { select: SAFE_USER_SELECT } },
         });
+        break;
+      }
 
-        return { updated: updatedAppt, nextQueueNumber: nextNum };
-      },
-      { isolationLevel: 'Serializable' }
-    );
+      const fresh = await prisma.appointment.findUnique({
+        where: { id: appointment.id },
+        select: { status: true },
+      });
+      if (!fresh || fresh.status !== 'CONFIRMED') {
+        return NextResponse.json(
+          { error: `Appointment is already in '${fresh?.status || 'UNKNOWN'}' state.` },
+          { status: 409 }
+        );
+      }
+    }
+
+    if (!updated) {
+      return NextResponse.json(
+        { error: 'Manual check-in conflicted with another update. Please try again.' },
+        { status: 409 }
+      );
+    }
 
     await createAuditLog({
       userId: session.id,

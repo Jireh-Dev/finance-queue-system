@@ -38,6 +38,7 @@ export default function DoorKioskPage() {
   const manualInputRef = useRef<HTMLInputElement | null>(null);
   const resetTimerRef = useRef<NodeJS.Timeout | null>(null);
   const lastScannedTokenRef = useRef<{ token: string; time: number } | null>(null);
+  const validatingRef = useRef(false);
 
   // Focus enforcement
   const focusInput = () => {
@@ -173,11 +174,22 @@ export default function DoorKioskPage() {
     };
   }, [router, manualMode]);
 
+  useEffect(() => {
+    return () => {
+      if (scannerInstanceRef.current) {
+        try {
+          scannerInstanceRef.current.stop().catch(() => {});
+        } catch {}
+        scannerInstanceRef.current = null;
+      }
+    };
+  }, []);
+
   const handleValidate = async (targetToken?: string) => {
     const rawToken = (targetToken || (manualMode && manualInput ? manualInput : tokenInput)).trim();
-    if (!rawToken || validating) return;
+    if (!rawToken || validatingRef.current) return;
 
-    // Duplicate scan guard (within 3s)
+    // Duplicate scan guard (within 3s) — set BEFORE fetch so camera frames at 10fps don't race
     const now = Date.now();
     if (
       lastScannedTokenRef.current &&
@@ -190,6 +202,8 @@ export default function DoorKioskPage() {
       return;
     }
 
+    lastScannedTokenRef.current = { token: rawToken, time: now };
+    validatingRef.current = true;
     setTokenInput('');
     setManualInput('');
     setValidating(true);
@@ -210,7 +224,8 @@ export default function DoorKioskPage() {
 
       if (!res.ok) {
         playKioskSound('ERROR');
-        setErrorMessage(data.error || 'Invalid or expired QR code.');
+        const msg = data.details ? `${data.error} (${data.details})` : data.error;
+        setErrorMessage(msg || 'Invalid or expired QR code.');
         setLastCheckIn(null);
       } else {
         playKioskSound('SUCCESS');
@@ -218,9 +233,11 @@ export default function DoorKioskPage() {
         setErrorMessage(null);
       }
     } catch (err: any) {
+      lastScannedTokenRef.current = null;
       playKioskSound('ERROR');
       setErrorMessage(err.message || 'Network error processing QR ticket.');
     } finally {
+      validatingRef.current = false;
       setValidating(false);
       focusInput();
 

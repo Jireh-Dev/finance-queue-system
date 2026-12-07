@@ -19,10 +19,23 @@ export async function GET(req: NextRequest) {
     // Otherwise, strictly omit user, studentId, email, fullName, and phone numbers to prevent public PII leaks.
     const todayAppointments = await prisma.appointment.findMany({
       where: {
-        appointmentDate: {
-          gte: startOfDay,
-          lt: endOfDay,
-        },
+        OR: [
+          {
+            appointmentDate: {
+              gte: startOfDay,
+              lt: endOfDay,
+            },
+          },
+          {
+            checkInTime: {
+              gte: startOfDay,
+              lt: endOfDay,
+            },
+            status: {
+              in: ['CHECKED_IN', 'SERVING', 'COMPLETED'],
+            },
+          },
+        ],
       },
       select: {
         id: true,
