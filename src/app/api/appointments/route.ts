@@ -178,7 +178,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Reject booking for a slot whose start time has already passed in PHT
+    // Reject booking for a slot whose end time has already passed in PHT
     const slotWindow = getPHTSlotWindow(dateKey, timeSlot);
     if (isPHTSlotPast(dateKey, timeSlot)) {
       return NextResponse.json(

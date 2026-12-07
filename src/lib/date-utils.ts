@@ -107,7 +107,7 @@ export function getTodayPHTDateString(now: Date = new Date()): string {
 }
 
 /**
- * Returns true if the given appointment date and slot's start time have already passed in Asia/Manila (PHT).
+ * Returns true if the given appointment date and slot's end time have already passed in Asia/Manila (PHT).
  */
 export function isPHTSlotPast(
   dateInput: Date | string | number,
@@ -123,7 +123,7 @@ export function isPHTSlotPast(
   const slotWindow = getPHTSlotWindow(dateKey, timeSlot);
   if (!slotWindow) return false;
 
-  return now.getTime() >= slotWindow.startTime.getTime();
+  return now.getTime() >= slotWindow.endTime.getTime();
 }
 
 
