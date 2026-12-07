@@ -137,9 +137,9 @@ export async function getDateSlotAvailability(dateStr: string): Promise<{
     const isPast = isPHTSlotPast(dateKey, cfg.slot, now);
     const maxCapacity = slotOverride?.maxCapacity ?? cfg.maxCapacity;
     const bookedCount = slotCounts[cfg.slot] || 0;
-    const availableSlots = isClosed || isPast ? 0 : Math.max(0, maxCapacity - bookedCount);
-    const isFull = isClosed || isPast || bookedCount >= maxCapacity;
-    const available = !isClosed && !isPast && bookedCount < maxCapacity;
+    const isFull = bookedCount >= maxCapacity;
+    const available = !isFull && !isClosed && !isPast;
+    const availableSlots = !available ? 0 : Math.max(0, maxCapacity - bookedCount);
 
     return {
       slot: cfg.slot,

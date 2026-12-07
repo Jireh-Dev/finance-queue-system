@@ -169,6 +169,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (slotInfo.isFull) {
+      return NextResponse.json(
+        {
+          error: `The time slot is already fully booked (${slotInfo.maxCapacity}/${slotInfo.maxCapacity}). Please choose another slot.`,
+        },
+        { status: 409 }
+      );
+    }
+
     // Reject booking for a slot whose start time has already passed in PHT
     const slotWindow = getPHTSlotWindow(dateKey, timeSlot);
     if (isPHTSlotPast(dateKey, timeSlot)) {
@@ -198,7 +207,7 @@ export async function POST(req: NextRequest) {
     }
 
     const effectiveCapacity = slotInfo.maxCapacity ?? MAX_SLOT_CAPACITY;
-    const { startOfDay: targetStartOfDay, endOfDay: targetEndOfDay } = getPHTDayRange(apptDate);
+    const { startOfDay: targetStartOfDay, endOfDay: targetEndOfDay } = getPHTDayRange(dateKey);
 
     // Generate secure CSPRNG token and unique Reference Number
     const qrToken = generateCSPRNGToken();
@@ -256,7 +265,7 @@ export async function POST(req: NextRequest) {
           },
         });
       },
-      { isolationLevel: 'Serializable' }
+      { maxWait: 5000, timeout: 10000, isolationLevel: 'Serializable' }
     );
 
     // Record audit logs
@@ -300,7 +309,13 @@ export async function POST(req: NextRequest) {
       details: {
         referenceNumber: getDisplayReferenceNumber(appointment),
         purpose: appointment.purpose,
-        appointmentDate: new Date(appointment.appointmentDate).toLocaleDateString(),
+        appointmentDate: new Date(appointment.appointmentDate).toLocaleDateString('en-US', {
+          timeZone: 'Asia/Manila',
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        }),
         timeSlot: appointment.timeSlot,
         token: appointment.qrToken,
       },
@@ -321,6 +336,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: 'The selected slot was updated concurrently. Please try booking again.' },
         { status: 409 }
+      );
+    }
+    if (error?.code === 'P2003') {
+      return NextResponse.json(
+        { error: 'Your user session is no longer valid. Please sign out and log in again.' },
+        { status: 401 }
       );
     }
     const safeErr = getSafeErrorDetails(error);

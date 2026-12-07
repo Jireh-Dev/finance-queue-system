@@ -32,7 +32,7 @@ export default function BookAppointmentPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Slot Capacity Tracking
-  const [slotList, setSlotList] = useState<Array<{ slot: string; bookedCount: number; maxCapacity: number; availableSlots: number; isFull: boolean; isClosed?: boolean; isPast?: boolean; reason?: string | null }>>([]);
+  const [slotList, setSlotList] = useState<Array<{ slot: string; bookedCount: number; maxCapacity: number; availableSlots: number; isFull: boolean; isClosed?: boolean; isPast?: boolean; available?: boolean; reason?: string | null }>>([]);
   const [isDateClosed, setIsDateClosed] = useState(false);
   const [closedReason, setClosedReason] = useState<string | null>(null);
   const [loadingSlots, setLoadingSlots] = useState(false);
@@ -97,14 +97,21 @@ export default function BookAppointmentPage() {
             isFull: false,
             isClosed: false,
             isPast: false,
+            available: true,
           }));
 
     return sourceSlots.map((info) => {
       const isPast = Boolean(info.isPast) || isPHTSlotPast(appointmentDate, info.slot, now);
+      const isClosed = Boolean(info.isClosed);
+      const isFull = info.bookedCount >= info.maxCapacity || Boolean(info.isFull);
+      const available = !isFull && !isClosed && !isPast;
       return {
         ...info,
         isPast,
-        availableSlots: isPast || info.isClosed ? 0 : info.availableSlots,
+        isClosed,
+        isFull,
+        available,
+        availableSlots: !available ? 0 : Math.max(0, info.maxCapacity - info.bookedCount),
       };
     });
   }, [slotList, appointmentDate, nowMs]);
@@ -112,7 +119,7 @@ export default function BookAppointmentPage() {
   const allSlotsUnavailable =
     !isDateClosed &&
     effectiveSlots.length > 0 &&
-    effectiveSlots.every((s) => s.isFull || s.isClosed || s.isPast);
+    effectiveSlots.every((s) => !s.available);
 
   const allSlotsPassed =
     !isDateClosed &&
@@ -127,10 +134,8 @@ export default function BookAppointmentPage() {
     }
 
     const current = effectiveSlots.find((s) => s.slot === timeSlot);
-    if (!current || current.isFull || current.isClosed || current.isPast) {
-      const firstAvailable = effectiveSlots.find(
-        (s) => !s.isFull && !s.isClosed && !s.isPast
-      );
+    if (!current || !current.available) {
+      const firstAvailable = effectiveSlots.find((s) => s.available);
       const nextSlot = firstAvailable ? firstAvailable.slot : '';
       if (nextSlot !== timeSlot) {
         setTimeSlot(nextSlot);
@@ -194,7 +199,7 @@ export default function BookAppointmentPage() {
     }
 
     const selectedInfo = effectiveSlots.find((s) => s.slot === timeSlot);
-    if (!timeSlot || !selectedInfo || selectedInfo.isFull || selectedInfo.isClosed || selectedInfo.isPast) {
+    if (!timeSlot || !selectedInfo || !selectedInfo.available) {
       setError('Please select an available time slot.');
       return;
     }
@@ -220,7 +225,10 @@ export default function BookAppointmentPage() {
       });
 
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to schedule appointment');
+      if (!res.ok) {
+        const message = data.details ? `${data.error} (${data.details})` : data.error;
+        throw new Error(message || 'Failed to schedule appointment');
+      }
 
       setShowReviewModal(false);
       setCreatedAppointment(data.appointment);
@@ -494,8 +502,8 @@ export default function BookAppointmentPage() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                       {effectiveSlots.map((info) => {
                         const slot = info.slot;
-                        const isUnavailable = info.isFull || info.isClosed || info.isPast;
-                        const available = info.availableSlots ?? 10;
+                        const isUnavailable = !info.available;
+                        const available = info.availableSlots ?? 0;
                         const max = info.maxCapacity ?? 10;
 
                         return (
