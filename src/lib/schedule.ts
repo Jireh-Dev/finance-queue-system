@@ -14,6 +14,8 @@ export interface EffectiveSlotInfo {
   reason?: string | null;
 }
 
+const LEGACY_REMOVED_SLOTS = ['04:00 PM - 04:30 PM', '04:30 PM - 05:00 PM'];
+
 export async function ensureDefaultTimeSlots() {
   const count = await prisma.timeSlotConfig.count();
   if (count === 0) {
@@ -25,6 +27,40 @@ export async function ensureDefaultTimeSlots() {
         sortOrder: index,
       })),
       skipDuplicates: true,
+    });
+    return;
+  }
+
+  // One-time safe migration from legacy 8:00 AM - 5:00 PM schedule to 7:30 AM - 4:00 PM
+  const [hasNewStartSlot, hasLegacyEndSlot] = await Promise.all([
+    prisma.timeSlotConfig.findUnique({ where: { slot: TIME_SLOTS[0] } }),
+    prisma.timeSlotConfig.findFirst({
+      where: { slot: { in: LEGACY_REMOVED_SLOTS } },
+    }),
+  ]);
+
+  if (!hasNewStartSlot && hasLegacyEndSlot) {
+    await prisma.$transaction(async (tx) => {
+      await tx.timeSlotConfig.deleteMany({
+        where: { slot: { in: LEGACY_REMOVED_SLOTS } },
+      });
+      await tx.timeSlotConfig.createMany({
+        data: TIME_SLOTS.map((slot, index) => ({
+          slot,
+          maxCapacity: MAX_SLOT_CAPACITY,
+          isActive: true,
+          sortOrder: index,
+        })),
+        skipDuplicates: true,
+      });
+      await Promise.all(
+        TIME_SLOTS.map((slot, index) =>
+          tx.timeSlotConfig.updateMany({
+            where: { slot },
+            data: { sortOrder: index },
+          })
+        )
+      );
     });
   }
 }

@@ -28,7 +28,7 @@ export default function Footer() {
             <div className="flex items-center gap-4 text-xs text-ua-gold pt-2">
               <span className="flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5" />
-                Office Hours: 8:00 AM – 5:00 PM (PST)
+                Office Hours: 7:30 AM – 4:00 PM (PHT)
               </span>
               <span className="flex items-center gap-1.5">
                 <Shield className="w-3.5 h-3.5 text-emerald-400" />

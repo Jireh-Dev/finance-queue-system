@@ -28,7 +28,7 @@ export default function BookAppointmentPage() {
   const [selectedPurposes, setSelectedPurposes] = useState<string[]>([]);
   const [customPurpose, setCustomPurpose] = useState('');
   const [appointmentDate, setAppointmentDate] = useState(() => getTodayPHTDateString());
-  const [timeSlot, setTimeSlot] = useState(TIME_SLOTS[2]); // 09:00 AM - 09:30 AM
+  const [timeSlot, setTimeSlot] = useState(TIME_SLOTS[3]); // 09:00 AM - 09:30 AM
 
   // Slot Capacity Tracking
   const [slotList, setSlotList] = useState<Array<{ slot: string; bookedCount: number; maxCapacity: number; availableSlots: number; isFull: boolean; isClosed?: boolean; isPast?: boolean; reason?: string | null }>>([]);
@@ -374,7 +374,7 @@ export default function BookAppointmentPage() {
                     className="min-h-[44px] w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-ua-blue font-medium"
                   />
                   <p className="text-[11px] text-slate-500 mt-1">
-                    Finance office operates Monday to Saturday, 8:00 AM – 5:00 PM.
+                    Finance office operates Monday to Saturday, 7:30 AM – 4:00 PM (12:00 PM – 1:00 PM lunch break).
                   </p>
                 </div>
               </div>

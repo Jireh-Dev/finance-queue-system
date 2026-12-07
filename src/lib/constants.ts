@@ -10,6 +10,7 @@ export const FINANCE_PURPOSES = [
 ];
 
 export const TIME_SLOTS = [
+  '07:30 AM - 08:00 AM',
   '08:00 AM - 08:30 AM',
   '08:30 AM - 09:00 AM',
   '09:00 AM - 09:30 AM',
@@ -24,8 +25,6 @@ export const TIME_SLOTS = [
   '02:30 PM - 03:00 PM',
   '03:00 PM - 03:30 PM',
   '03:30 PM - 04:00 PM',
-  '04:00 PM - 04:30 PM',
-  '04:30 PM - 05:00 PM',
 ];
 
 export const SERVICE_COUNTERS = [

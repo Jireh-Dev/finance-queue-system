@@ -300,7 +300,7 @@ export default function ScheduleManagementTab() {
               required
               value={newSlotLabel}
               onChange={(e) => setNewSlotLabel(e.target.value)}
-              placeholder="e.g. 05:00 PM - 05:30 PM"
+              placeholder="e.g. 12:00 PM - 12:30 PM"
               className="min-h-[40px] w-full px-3 py-2 text-xs border border-slate-300 rounded-xl"
             />
           </div>

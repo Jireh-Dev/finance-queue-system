@@ -1,5 +1,6 @@
 const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
+const { syncTimeSlots } = require('./sync-time-slots');
 
 const prisma = new PrismaClient();
 
@@ -86,6 +87,9 @@ async function main() {
       phone: '+63 918 000 0001',
     },
   });
+
+  const slotResult = await syncTimeSlots(prisma);
+  console.log(`Synced ${slotResult.totalSlots} TimeSlotConfig records (07:30 AM - 04:00 PM).`);
 
   console.log('Seeding finished successfully!');
   console.log(`System accounts provisioned: ${adminEmail}, ${cashierEmail}, ${cashier2Email}, ${kioskEmail}`);
